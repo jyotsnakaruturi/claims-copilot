@@ -35,8 +35,9 @@ def enqueue_claim(claim_id: int, background: BackgroundTasks | None = None, forc
 
 
 def warm_up():
-    """Load the embedding and fraud models once, in the background, so the first claim is not slow."""
+    """Load the workflow, embedding and fraud models once, in the background, so the first claim is not slow."""
     try:
+        from . import workflow  # noqa: F401  (LangGraph and the MCP server take a few seconds to import)
         from .embeddings import embed
         from .fraud.model import load_bundle
         embed(["warm up"])

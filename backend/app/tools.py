@@ -17,7 +17,7 @@ from decimal import Decimal
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import payments, storage
+from . import embeddings, payments, storage
 from .agents import document as document_agent
 from .agents import duplicates as duplicates_agent
 from .agents import fraud_agent, policy as policy_agent
@@ -121,6 +121,7 @@ def policy_get(token: str, claim_id: int) -> dict:
 def policy_verify(token: str, claim_id: int) -> dict:
     """Check the policy was in force and the damage is covered; store the result with clause evidence."""
     user = require_token_role(token, *SYSTEM_ONLY)
+    embeddings.ensure_loaded()
     with connect() as conn:
         claim = _claim(conn, claim_id, user)
         policy = _policy(conn, claim["policy_id"])
@@ -147,6 +148,7 @@ def policy_verify(token: str, claim_id: int) -> dict:
 def policy_search(token: str, question: str, policy_type: str = "comprehensive") -> dict:
     """Search the policy wording for clauses relevant to a question (with citations)."""
     user = require_token_role(token, "customer", *REVIEWERS)
+    embeddings.ensure_loaded()
     with connect() as conn:
         if user.role == "customer":
             own = [r["policy_type"] for r in conn.execute(

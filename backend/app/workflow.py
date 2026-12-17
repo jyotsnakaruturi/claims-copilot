@@ -16,8 +16,10 @@ the reviewer's action in the API (approve, reject, request documents) continues 
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import operator
+import time
 from datetime import date
 from typing import Annotated, TypedDict
 
@@ -156,17 +158,29 @@ async def pay(state: ClaimState, config) -> dict:
         return {"payment": None, "errors": {"payment": str(e)}, "steps": ["pay (failed)"]}
 
 
+def _timed(fn):
+    """Adds the step's duration to its name in `steps`, e.g. "summary 1.8s" (shows slow steps in the log)."""
+    @functools.wraps(fn)
+    async def node(state, config):
+        started = time.perf_counter()
+        update = await fn(state, config)
+        if update.get("steps"):
+            update["steps"] = [f"{update['steps'][0]} {time.perf_counter() - started:.1f}s", *update["steps"][1:]]
+        return update
+    return node
+
+
 def build_graph():
     g = StateGraph(ClaimState)
-    g.add_node("start", start)
-    g.add_node("document", read_documents)
-    g.add_node("request_documents", request_documents)
-    g.add_node("policy", check_policy)
-    g.add_node("duplicates", check_duplicates)
-    g.add_node("fraud", score_fraud)
-    g.add_node("summary", write_summary)
-    g.add_node("decide", make_decision)
-    g.add_node("pay", pay)
+    g.add_node("start", _timed(start))
+    g.add_node("document", _timed(read_documents))
+    g.add_node("request_documents", _timed(request_documents))
+    g.add_node("policy", _timed(check_policy))
+    g.add_node("duplicates", _timed(check_duplicates))
+    g.add_node("fraud", _timed(score_fraud))
+    g.add_node("summary", _timed(write_summary))
+    g.add_node("decide", _timed(make_decision))
+    g.add_node("pay", _timed(pay))
     g.add_edge(START, "start")
     g.add_conditional_edges("start", after_start, {"end": END, "document": "document"})
     g.add_conditional_edges("document", after_documents, ["request_documents", "policy", "duplicates"])

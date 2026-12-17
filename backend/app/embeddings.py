@@ -40,6 +40,12 @@ def embed(texts: list[str]) -> list[list[float]]:
     return [v.tolist() for v in vectors]
 
 
+def ensure_loaded() -> None:
+    """Load the model now (slow the first time), so it is not loaded while a database transaction is open."""
+    if settings.embedding_model != "fake":
+        _model()
+
+
 def to_pgvector(vector: list[float]) -> str:
     """psycopg sends this string; SQL casts it with ::vector."""
     return "[" + ",".join(f"{v:.6f}" for v in vector) + "]"

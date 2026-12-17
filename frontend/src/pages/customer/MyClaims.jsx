@@ -1,0 +1,65 @@
+import { Link } from 'react-router-dom'
+import { Card, Empty, ErrorBox, Loading, StatusBadge, useApi } from '../../components'
+import { date, inr } from '../../format'
+
+export default function MyClaims() {
+  const claims = useApi('/claims', { poll: 10000 })
+  const policies = useApi('/policies')
+
+  return (
+    <div>
+      <div className="page-head">
+        <div>
+          <h1>My claims</h1>
+          <p className="muted">Track your motor claims. We update the status here and in your notifications.</p>
+        </div>
+        <Link to="/claims/new" className="btn btn-primary">New claim</Link>
+      </div>
+
+      <Card>
+        {claims.loading && <Loading />}
+        <ErrorBox error={claims.error} />
+        {claims.data && claims.data.length === 0 && <Empty>No claims yet. Start one with “New claim”.</Empty>}
+        {claims.data && claims.data.length > 0 && (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr><th>Claim</th><th>Vehicle</th><th>Accident</th><th className="num">Claimed</th><th>Status</th><th className="num">Paid</th></tr>
+              </thead>
+              <tbody>
+                {claims.data.map(c => (
+                  <tr key={c.id}>
+                    <td><Link to={`/claims/${c.id}`} className="strong">{c.claim_number}</Link></td>
+                    <td>{c.vehicle_reg_no}</td>
+                    <td>{date(c.accident_date)}</td>
+                    <td className="num">{inr(c.claimed_amount)}</td>
+                    <td><StatusBadge status={c.status} /></td>
+                    <td className="num">{c.paid_amount ? inr(c.paid_amount) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card title="My policies">
+        {policies.loading && <Loading />}
+        {policies.data && policies.data.length === 0 && <Empty>No policies are linked to your account yet.</Empty>}
+        <div className="policy-grid">
+          {(policies.data || []).map(p => (
+            <div key={p.id} className={`policy-tile ${p.status !== 'active' ? 'inactive' : ''}`}>
+              <div className="policy-top">
+                <strong>{p.vehicle_make} {p.vehicle_model}</strong>
+                <span className="muted small">{p.status}</span>
+              </div>
+              <div className="muted small">{p.vehicle_reg_no} · {p.policy_number}</div>
+              <div className="small">{p.policy_type.replace('_', ' ')} · {date(p.start_date)} – {date(p.end_date)}</div>
+              <div className="small">Deductible {inr(p.deductible)} · Remaining cover {inr(p.remaining_limit)}</div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  )
+}
