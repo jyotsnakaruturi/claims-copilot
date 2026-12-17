@@ -18,7 +18,7 @@ from fastapi.responses import Response
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from .. import payments, storage
+from .. import clock, payments, storage
 from ..agents.document import DOC_LABELS
 from ..auth import REVIEWERS, User, current_user, require_roles
 from ..db import get_db
@@ -118,7 +118,7 @@ async def submit_claim(
     user: User = Depends(require_roles("customer")),
     conn: psycopg.Connection = Depends(get_db),
 ):
-    if accident_date > date.today():
+    if accident_date > clock.today():
         raise HTTPException(422, "The accident date cannot be in the future")
     if len(doc_types) != len(files):
         raise HTTPException(422, "Give one document type for each file")
@@ -134,7 +134,7 @@ async def submit_claim(
                             claimed_amount, accident_area, fault, police_report_filed, witness_present)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *
         """,
-        (claim_id, f"CLM-{date.today().year}-{claim_id:06d}", user.id, policy_id, accident_date,
+        (claim_id, f"CLM-{clock.today().year}-{claim_id:06d}", user.id, policy_id, accident_date,
          accident_location.strip(), description.strip(), claimed_amount, accident_area, fault, police_report_filed,
          witness_present)).fetchone()
     for doc_type, name, data, content_type in uploads:

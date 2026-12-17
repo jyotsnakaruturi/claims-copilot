@@ -10,6 +10,7 @@ fastapi
 uvicorn[standard]
 python-multipart
 python-dotenv
+tzdata              # time zone database for APP_TIMEZONE (Windows and slim images have none)
 pydantic
 pyjwt
 

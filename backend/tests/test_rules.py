@@ -104,6 +104,24 @@ def test_invoice_fields_are_read():
     assert f["line_items"][0] == {"description": "Rear bumper", "type": "Part", "amount": 12450.0}
 
 
+@pytest.mark.parametrize("text, reg", [
+    ("KA 03 MN 6642", "KA03MN6642"),
+    ("ka-03-mn-6642", "KA03MN6642"),
+    ("KAO3MN6642", "KA03MN6642"),      # OCR read the zero as the letter O
+    ("TS 08 FK 73I0", "TS08FK7310"),   # and a one as I
+    ("DL3CAB1234", "DL3CAB1234"),
+    ("MH12OL4567", "MH12OL4567"),      # O and L in the series letters stay letters
+])
+def test_registration_numbers(text, reg):
+    assert document.normalize_reg(text) == reg
+
+
+def test_scanned_invoice_registration_with_ocr_confusion():
+    scanned = INVOICE_TEXT.replace("TS 08 FK 7310", "TS O8 FK 73I0")
+    assert scanned != INVOICE_TEXT
+    assert document.parse_fields("repair_invoice", scanned)["vehicle_reg_no"] == "TS08FK7310"
+
+
 @pytest.mark.parametrize("text, value", [("1,23,456.50", 123456.5), ("Rs. 9,850", 9850.0), ("₹ 500", 500.0)])
 def test_indian_amounts(text, value):
     assert document.to_amount(text) == value

@@ -8,8 +8,7 @@ decision engine sends the claim to review (fail safe).
 
 from __future__ import annotations
 
-from datetime import date
-
+from .. import clock
 from ..config import settings
 
 
@@ -46,7 +45,7 @@ def score(claim: dict, policy: dict, customer: dict, past_claims: int) -> dict:
 
     if customer.get("date_of_birth") is None:
         raise FraudUnavailable("Customer date of birth is missing, so the score cannot be computed")
-    claim_date = claim["created_at"].date() if hasattr(claim["created_at"], "date") else date.today()
+    claim_date = clock.local_date(claim["created_at"]) if hasattr(claim["created_at"], "date") else clock.today()
     features = claim_to_features(
         policy_start=policy["start_date"], accident_date=claim["accident_date"], claim_date=claim_date,
         past_claims=past_claims, vehicle_year=policy["vehicle_year"] or claim["accident_date"].year,

@@ -6,55 +6,112 @@ An AI-assisted **motor insurance** claims platform. Customers submit claims and 
 
 **Stack:** React · FastAPI · LangGraph · MCP · PostgreSQL + pgvector · MinIO · Redis + Celery · Tesseract · Sentence Transformers · XGBoost · Qwen2.5-1.5B (QLoRA) + llama.cpp · Docker Compose · Azure Ubuntu VM
 
+## How a claim flows
+
+```
+Customer submits claim + PDFs ──> MinIO
+        │
+        ▼  LangGraph workflow (Celery worker), every step is an MCP tool call
+  Document agent ── reads text (PDF text layer, or Tesseract OCR for scans), checks evidence
+        │                 └─ documents missing? ──> "Awaiting documents", customer notified
+        ├──> Policy agent (pgvector clause search: in force? covered? exclusions?)   ┐ in
+        └──> Duplicates + history (same invoice, same file, same vehicle and date) ┘ parallel
+        ▼
+  Fraud agent (XGBoost score + main reasons) ──> Summary agent (Qwen / Gemini / template)
+        ▼
+  Decision engine (plain Python rules): all 8 rules pass ──> auto-approve ──> simulated payment
+                                        any rule fails   ──> human review (approver, or manager for
+                                                             high value / high fraud risk)
+```
+
+The language model never approves, rejects or pays. The customer chatbot gets data only from tools that take the customer from the login token.
+
 ## Folder structure
 
 ```
-backend/      FastAPI app, agents, LangGraph workflow, MCP servers, decision engine, payments
-frontend/     React app (create with: npm create vite@latest . -- --template react)
-db/           Database schema (runs automatically on first database start)
-data/         Policy PDFs and sample document formats (no real customer data)
-scripts/      Helper scripts (API key test, synthetic data generator, seed script)
-notebooks/    Fraud model training and QLoRA fine-tuning (Colab)
+backend/app/        FastAPI app: routers/, agents/, workflow.py (LangGraph), mcp_server.py + tools.py (MCP),
+                    decision_engine.py, payments.py, worker.py (Celery)
+backend/tests/      pytest: unit tests and integration tests (own test database)
+frontend/           React (Vite) app for customers, approvers, managers and admins; e2e/ Playwright test
+db/                 Database schema and migrations (run automatically on first database start)
+data/policies/      Sample policy wordings (PDF) for the RAG search
+scripts/            Seed data, scenario runner, policy ingestion, fraud model training, password reset
+notebooks/          QLoRA fine-tuning of the summary model (Colab)
+docs/               Azure deployment guide
 ```
 
 ## Local setup (Windows, PowerShell)
 
-1. Copy `.env.example` to `.env` and fill in keys and passwords.
-   Use the same database password in `POSTGRES_PASSWORD` and inside `DATABASE_URL`.
-2. Check the API keys: `pip install google-genai groq python-dotenv`, then `python scripts/test_keys.py`
+1. Copy `.env.example` to `.env` and fill in keys and passwords. Use the same database password in `POSTGRES_PASSWORD` and inside `DATABASE_URL`.
+2. Check the API keys (after step 4 installs the packages): `backend\.venv\Scripts\python.exe scripts\test_keys.py`
 3. Start the services: `docker compose up -d` then `docker ps` (db, redis, minio should be Up)
-4. Start the backend:
+4. Backend (Python 3.12). Install the small CPU build of PyTorch first:
    ```
    cd backend
    py -3.12 -m venv .venv
    .venv\Scripts\activate
+   pip install torch --index-url https://download.pytorch.org/whl/cpu
    pip install -r requirements.txt
    uvicorn app.main:app --reload
    ```
-5. Open http://localhost:8000/health: database, redis and minio should all say `"ok"`.
-6. MinIO console (browse uploaded files): http://localhost:9001 (log in with MINIO_ROOT_USER / MINIO_ROOT_PASSWORD).
+   Open http://127.0.0.1:8000/health: database, redis and minio should say `"ok"`.
+5. Frontend (another terminal): `cd frontend`, `npm install`, `npm run dev`, then open http://localhost:5173
+6. Load the policy wording and the fraud model (once):
+   ```
+   backend\.venv\Scripts\python.exe scripts\ingest_policies.py
+   backend\.venv\Scripts\python.exe scripts\train_fraud_model.py --no-calendar
+   ```
+7. MinIO console (browse uploaded files): http://localhost:9001
+
+With `WORKFLOW_MODE=inline` (the default) the agents run inside the API process, so no Celery worker is needed on a laptop.
+
+**Everything in Docker instead:** `docker compose --profile app up -d --build`, then open http://localhost:8088. This includes Tesseract, so scanned invoices are read too.
 
 Demo users (local only, password `Demo@1234`): customer@example.com, approver@example.com, manager@example.com, admin@example.com.
 
 ## Demo data (synthetic)
 
-With the Docker services running, from the project folder:
-
 ```
-backend\.venv\Scripts\python.exe scripts\seed_data.py           # first time
-backend\.venv\Scripts\python.exe scripts\seed_data.py --reset   # wipe and recreate (before a demo, after testing)
+backend\.venv\Scripts\python.exe scripts\seed_data.py --reset    # wipe and recreate (before a demo, after testing)
+backend\.venv\Scripts\python.exe scripts\process_claims.py       # run the agents on the 8 test scenarios
 ```
 
-It creates 10 users (the 4 demo users + 5 customers + 1 approver, all `Demo@1234`), 10 policies, 12 past claims with PDFs, decisions and simulated payments, and the 8 test scenarios as new claims. No API calls, so it costs nothing. `--reset` deletes all claims, policies, claim files and non-demo users first.
+The seed creates 10 users (the 4 demo users + 5 customers + 1 approver, all `Demo@1234`), 10 policies, 12 past claims with PDFs, decisions and simulated payments, and the 8 test scenarios as new claims. `process_claims.py` runs the workflow on them and compares each result with the expected one (summaries use the built-in template, so it costs nothing; add `--use-llm` to use the model).
 
-- `data/generated/scenarios.json`: each scenario's claim number, expected result and the fields its documents contain (for tests and OCR checks)
-- `data/generated/documents/`: local copies of every PDF; the same files are in MinIO under `claims/<claim number>/`
-- The demo customer (customer@example.com) owns scenarios 1, 3 and 8.
+| # | Scenario | Expected |
+|---|---|---|
+| 1 | ₹15,000, everything in order | auto-approved, paid ₹14,000 |
+| 2 | ₹85,000, scanned invoice (OCR) | review: amount |
+| 3 | Invoice missing | awaiting documents; upload `data/generated/documents/CLM-…-000015/to_upload/repair_invoice.pdf` and it is paid |
+| 4 | Accident after the policy ended | review: policy, coverage |
+| 5 | Invoice already used in an earlier claim | review: duplicates |
+| 6 | High fraud risk | escalated to a manager |
+| 7 | Fraud service down | review: availability |
+| 8 | ₹42,000 | approver approves, payment requested twice, paid once (₹40,000) |
 
-## Deploying to Azure (later)
+`data/generated/scenarios.json` has each scenario's claim number, expected result and the fields its documents contain. The demo customer (customer@example.com) owns scenarios 1, 3 and 8.
 
-Develop on laptops, push to GitHub, then on the Azure VM: `git pull` and `docker compose up -d --build`.
-Copy `.env` and the GGUF model to the VM with `scp` (never commit them). Keep database, Redis and MinIO ports private.
+## Tests
+
+```
+cd backend
+.venv\Scripts\python.exe -m pytest                      # unit + integration (needs docker compose up -d)
+.venv\Scripts\python.exe -m pytest -m "not integration" # unit tests only, no services needed
+```
+
+Integration tests create their own `claims_test` database and `claims-test` bucket, use a fake embedding model and template summaries: your demo data is not touched and no API is called.
+
+End-to-end (API and frontend running, demo data seeded): `cd frontend`, `npx playwright install chromium` once (or `$env:PW_CHANNEL="msedge"` to use Edge), then `npm run test:e2e`.
+
+## Cost
+
+- Summaries: the fine-tuned Qwen model on the VM costs nothing per claim; Gemini (Flash-Lite) is the fallback, then a template.
+- Chatbot and policy questions: Gemini Flash-Lite, Groq as backup. Answers are cached in Redis for 24 hours (`LLM_CACHE_HOURS`), so a repeated question is not paid for twice.
+- Seed data, the scenario runner and all automated tests make no API calls.
+
+## Deploying to Azure
+
+See [docs/DEPLOY_AZURE.md](docs/DEPLOY_AZURE.md): one B2ms VM (2 vCPU, 8 GB), Docker Compose with `docker-compose.prod.yml`, Caddy for HTTPS, only ports 80 and 443 public.
 
 ## Team rules
 

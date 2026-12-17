@@ -15,6 +15,7 @@ import io
 import re
 from datetime import date
 
+from .. import clock
 from ..config import settings
 
 REQUIRED_DOCUMENTS = ["repair_invoice", "accident_report"]  # a repair estimate is optional
@@ -78,7 +79,11 @@ def read_text(data: bytes, content_type: str | None, file_name: str = "") -> tup
 
 AMOUNT = r"([0-9][0-9,]*(?:\.\d{1,2})?)"
 DATE = r"(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4})"
-REG = r"([A-Z]{2}[\s-]?\d{1,2}[\s-]?[A-Z]{1,3}[\s-]?\d{3,4})"
+# Indian registration: state letters, district digits, series letters, number (KA 03 MN 6642).
+# The digit groups also accept O, I and L, which OCR often reads instead of 0 and 1.
+REG = r"([A-Z]{2}[\s-]?[0-9OIL]{1,2}[\s-]?[A-Z]{1,3}[\s-]?[0-9OIL]{3,4})"
+_REG_PARTS = re.compile(r"([A-Z]{2})([0-9OIL]{1,2})([A-Z]{1,3})([0-9OIL]{3,4})")
+_OCR_DIGITS = str.maketrans("OIL", "011")
 
 
 def to_amount(text: str | None) -> float | None:
@@ -109,7 +114,15 @@ def to_date(text: str | None) -> str | None:
 
 
 def normalize_reg(text: str | None) -> str | None:
-    return re.sub(r"[\s-]", "", text).upper() if text else None
+    """KA-03-MN 6642 -> KA03MN6642; OCR letters in the digit positions are fixed (KAO3MN6642 -> KA03MN6642)."""
+    if not text:
+        return None
+    reg = re.sub(r"[\s-]", "", text).upper()
+    parts = _REG_PARTS.fullmatch(reg)
+    if not parts:
+        return reg
+    state, district, series, number = parts.groups()
+    return state + district.translate(_OCR_DIGITS) + series + number.translate(_OCR_DIGITS)
 
 
 def _find(pattern: str, text: str, flags: int = re.IGNORECASE) -> str | None:
@@ -196,7 +209,7 @@ def check_evidence(claim: dict, policy: dict, documents: list[dict], today: date
     documents: [{doc_type, fields, missing_fields, error}]
     Returns {passed, missing_documents, problems, unreadable}.
     """
-    today = today or date.today()
+    today = today or clock.today()
     by_type: dict[str, list[dict]] = {}
     for d in documents:
         by_type.setdefault(d["doc_type"], []).append(d)

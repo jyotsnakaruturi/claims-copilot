@@ -1,0 +1,19 @@
+# Keep secrets, local environments and big files out of Docker images
+.env
+.env.*
+!.env.example
+.git
+.claude
+**/__pycache__
+**/*.pyc
+backend/.venv
+backend/.pytest_cache
+backend/tests
+frontend
+models
+notebooks
+data/generated
+data/fraud
+data/samples
+*.gguf
+*.joblib

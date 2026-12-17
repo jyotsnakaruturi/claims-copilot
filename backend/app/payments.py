@@ -11,10 +11,9 @@ Paid exactly once per claim:
 
 from __future__ import annotations
 
-from datetime import datetime
-
 import psycopg
 
+from . import clock
 from .events import audit, notify, set_status
 
 
@@ -73,7 +72,7 @@ def pay_claim(conn: psycopg.Connection, claim_id: int, actor_email: str = "payme
     set_status(conn, claim_id, "Payment initiated")
 
     # Complete it in the same transaction: reference, reduce the policy limit, claim -> Paid
-    ref = f"SIMTXN-{datetime.now():%Y%m%d}-{claim_id:06d}"
+    ref = f"SIMTXN-{clock.now():%Y%m%d}-{claim_id:06d}"
     payment = conn.execute("UPDATE payments SET status = 'completed', transaction_ref = %s WHERE id = %s RETURNING *",
                            (ref, payment["id"])).fetchone()
     conn.execute("UPDATE policies SET remaining_limit = remaining_limit - %s WHERE id = %s", (amount, policy["id"]))

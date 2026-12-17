@@ -1,0 +1,37 @@
+# SITE_ADDRESS: ":80" for plain HTTP (laptop), or your domain name in production
+# (for example claims-demo.centralindia.cloudapp.azure.com): Caddy then gets an HTTPS
+# certificate from Let's Encrypt and redirects HTTP to HTTPS by itself.
+{$SITE_ADDRESS::80} {
+	encode gzip
+
+	# API, MCP server and health check go to the backend container.
+	# The API's /docs page is NOT forwarded, so it is not public.
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+	handle /mcp* {
+		reverse_proxy backend:8000
+	}
+	handle /health {
+		reverse_proxy backend:8000
+	}
+
+	# The React app: unknown paths fall back to index.html (client-side routes)
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	request_body {
+		max_size 60MB
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+}

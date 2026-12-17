@@ -9,8 +9,10 @@ On Windows add --pool=solo.
 
 from __future__ import annotations
 
+import threading
+
 from celery import Celery
-from celery.signals import worker_ready
+from celery.signals import worker_process_init, worker_ready
 
 from .config import settings
 
@@ -33,8 +35,23 @@ def process_claim(self, claim_id: int, force: bool = False) -> dict:
         raise self.retry(exc=e)
 
 
-@worker_ready.connect
-def _warm_up(**_):
-    """Load the models when the worker starts, not on the first claim."""
+# Load the models when the worker starts, not on the first claim, and only in the process that runs claims.
+
+def _warm_up_in_background():
     from .jobs import warm_up
-    warm_up()
+    threading.Thread(target=warm_up, name="warm-up", daemon=True).start()
+
+
+@worker_process_init.connect
+def _warm_up_pool_process(**_):
+    """Prefork pool (Linux, Docker): claims run in a child process. A thread, because the child must start
+    within a few seconds; loading the models in the parent instead would only hold a second, unused copy."""
+    _warm_up_in_background()
+
+
+@worker_ready.connect
+def _warm_up_solo(sender=None, **_):
+    """Solo pool (Windows: --pool=solo): claims run in the main process itself."""
+    pool = getattr(getattr(sender, "controller", None), "pool_cls", "")
+    if "solo" in str(getattr(pool, "__module__", pool)).lower():
+        _warm_up_in_background()

@@ -40,6 +40,7 @@ import random
 import sys
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import psycopg
 from dotenv import load_dotenv
@@ -575,7 +576,8 @@ class Seeder:
                  output_dir: Path = GENERATED_DIR):
         self.conn, self.minio, self.bucket, self.rng = conn, minio, bucket, rng
         self.output_dir = output_dir
-        self.today = date.today()
+        # Business date, as in backend/app/clock.py (servers run in UTC)
+        self.today = datetime.now(ZoneInfo(os.getenv("APP_TIMEZONE") or "Asia/Kolkata")).date()
         self.now = datetime.now(IST).replace(second=0, microsecond=0)
         self.users: dict[str, int] = {}          # email -> id
         self.customers = {c["key"]: c for c in CUSTOMERS}

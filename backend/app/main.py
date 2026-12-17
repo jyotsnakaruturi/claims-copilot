@@ -32,8 +32,30 @@ log = logging.getLogger("claims")
 mcp_app = mcp.streamable_http_app(streamable_http_path="/", stateless_http=True, json_response=True)
 
 
+WEAK_SECRETS = {"", "change_me_to_a_long_random_string", "dev-only-secret"}
+
+
+def production_checks():
+    """In production, refuse a weak login secret and warn about accounts that still use the demo password."""
+    if settings.app_env != "production":
+        return
+    if settings.jwt_secret in WEAK_SECRETS or len(settings.jwt_secret) < 32:
+        raise RuntimeError("APP_ENV=production needs a JWT_SECRET of at least 32 random characters "
+                           "(python -c \"import secrets; print(secrets.token_urlsafe(48))\")")
+    try:
+        with psycopg.connect(settings.database_url, connect_timeout=5) as conn:
+            demo = [r[0] for r in conn.execute(
+                "SELECT email FROM users WHERE is_active AND password_hash = crypt('Demo@1234', password_hash)")]
+        if demo:
+            log.warning("These accounts still use the demo password: %s. Change them with "
+                        "scripts/set_password.py or deactivate them.", ", ".join(demo))
+    except Exception as e:
+        log.warning("Could not check for demo passwords: %s", e)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    production_checks()
     try:
         storage.ensure_bucket()
     except Exception as e:  # the /health page will show the error

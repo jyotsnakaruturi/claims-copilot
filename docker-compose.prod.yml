@@ -1,0 +1,74 @@
+# Production overrides for the Azure VM (Standard B2ms: 2 vCPU, 8 GB). Use together with docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile app up -d --build
+#   (add --profile llm once the fine-tuned GGUF model is in models/)
+#
+# Differences from development:
+# - only Caddy is reachable from outside (ports 80 and 443); database, Redis and MinIO ports are closed
+# - Caddy gets a free HTTPS certificate for DOMAIN
+# - memory limits so one service cannot starve the others; log files are capped
+# - APP_ENV=production: the API refuses to start with a weak JWT secret
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  db:
+    <<: *logging
+    restart: always
+    ports: !reset []
+    mem_limit: 1g
+
+  redis:
+    <<: *logging
+    restart: always
+    ports: !reset []
+    mem_limit: 192m
+
+  minio:
+    <<: *logging
+    restart: always
+    ports: !reset []
+    mem_limit: 512m
+
+  backend:
+    <<: *logging
+    restart: always
+    mem_limit: 1536m
+    environment:
+      APP_ENV: production
+      CORS_ORIGINS: https://${DOMAIN:?set DOMAIN in .env}
+
+  worker:
+    <<: *logging
+    restart: always
+    mem_limit: 2g
+    environment:
+      APP_ENV: production
+
+  web:
+    <<: *logging
+    restart: always
+    mem_limit: 128m
+    environment:
+      SITE_ADDRESS: ${DOMAIN:?set DOMAIN in .env, e.g. claims-demo.centralindia.cloudapp.azure.com}
+    ports: !override
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data        # HTTPS certificates (keep them: Let's Encrypt limits new ones)
+      - caddy_config:/config
+
+  llm:
+    <<: *logging
+    restart: always
+    mem_limit: 2g
+
+volumes:
+  caddy_data:
+  caddy_config:

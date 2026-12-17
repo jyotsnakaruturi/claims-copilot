@@ -25,6 +25,8 @@ def _list(name: str, default: str) -> list[str]:
 
 @dataclass
 class Settings:
+    app_env: str = field(default_factory=lambda: os.getenv("APP_ENV", "development"))
+    app_timezone: str = field(default_factory=lambda: os.getenv("APP_TIMEZONE", "Asia/Kolkata"))
     database_url: str = field(default_factory=lambda: os.getenv("DATABASE_URL", ""))
     redis_url: str = field(default_factory=lambda: os.getenv("REDIS_URL", ""))
 
