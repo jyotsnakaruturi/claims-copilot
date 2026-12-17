@@ -101,10 +101,15 @@ def _fake(messages: list[dict]) -> str:
     return json.dumps(template_summary(facts))
 
 
+def build_messages(facts: dict) -> list[dict]:
+    """The exact prompt used at run time (the fine-tuning dataset uses it too)."""
+    return [{"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": "Summarise this claim for the reviewer.\nFACTS:" + json.dumps(facts, default=str)}]
+
+
 def write_summary(facts: dict) -> dict:
     """Returns {summary: {...}, model, structure_valid}."""
-    messages = [{"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": "Summarise this claim for the reviewer.\nFACTS:" + json.dumps(facts, default=str)}]
+    messages = build_messages(facts)
     try:
         result = chat(messages, settings.summary_providers, json_mode=True, max_tokens=700, fake=_fake,
                       validate=valid_structure)
