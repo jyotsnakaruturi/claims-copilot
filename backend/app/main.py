@@ -1,82 +1,92 @@
 """
-Starter FastAPI app for the Insurance Claims Intelligence and Fraud Detection Copilot.
+FastAPI backend for the Motor Claims Copilot.
 
 Run from the backend/ folder:
     uvicorn app.main:app --reload
 Then open http://localhost:8000/health and http://localhost:8000/docs
+
+Routes live under /api (the React app calls /api/...). The MCP server is mounted at /mcp.
 """
 
+from __future__ import annotations
+
+import logging
 import os
+import threading
+from contextlib import asynccontextmanager
 
 import psycopg
 import redis
-from dotenv import load_dotenv
 from fastapi import FastAPI
-from minio import Minio
+from fastapi.middleware.cors import CORSMiddleware
 
-load_dotenv()  # reads .env from the current folder or a parent folder
+from . import storage
+from .config import settings
+from .jobs import warm_up
+from .mcp_server import mcp
+from .routers import assist, auth, claims, misc
 
-DATABASE_URL = os.getenv("DATABASE_URL")
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "localhost:9000")
-MINIO_BUCKET = os.getenv("MINIO_BUCKET", "claim-documents")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("claims")
 
-app = FastAPI(title="Insurance Claims Intelligence and Fraud Detection Copilot")
-
-
-def minio_client() -> Minio:
-    return Minio(
-        MINIO_ENDPOINT,
-        access_key=os.getenv("MINIO_ROOT_USER"),
-        secret_key=os.getenv("MINIO_ROOT_PASSWORD"),
-        secure=os.getenv("MINIO_SECURE", "false").lower() == "true",
-    )
+mcp_app = mcp.streamable_http_app(streamable_http_path="/", stateless_http=True, json_response=True)
 
 
-@app.on_event("startup")
-def ensure_bucket():
-    """Create the documents bucket on first start, if MinIO is reachable."""
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     try:
-        client = minio_client()
-        if not client.bucket_exists(MINIO_BUCKET):
-            client.make_bucket(MINIO_BUCKET)
+        storage.ensure_bucket()
     except Exception as e:  # the /health page will show the error
-        print(f"MinIO not ready: {e}")
+        log.warning("MinIO not ready: %s", e)
+    if settings.workflow_mode == "inline" and os.getenv("WARM_UP", "true").lower() == "true":
+        threading.Thread(target=warm_up, daemon=True).start()
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="Motor Claims Copilot API", version="1.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
+                   allow_methods=["*"], allow_headers=["*"])
+
+for r in (auth.router, claims.router, misc.router, assist.router):
+    app.include_router(r, prefix="/api")
+app.mount("/mcp", mcp_app)
 
 
 @app.get("/")
 def root():
-    return {"app": "Claims Copilot API", "health": "/health", "docs": "/docs"}
+    return {"app": "Claims Copilot API", "health": "/health", "docs": "/docs", "mcp": "/mcp/"}
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health():
     """Checks the API and every service it depends on."""
     result = {"api": "ok"}
 
     try:
-        with psycopg.connect(DATABASE_URL, connect_timeout=3) as conn:
+        with psycopg.connect(settings.database_url, connect_timeout=3) as conn:
             tables = conn.execute(
-                "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
-            ).fetchone()[0]
-            has_vector = conn.execute(
-                "SELECT count(*) FROM pg_extension WHERE extname = 'vector'"
-            ).fetchone()[0]
+                "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'").fetchone()[0]
+            has_vector = conn.execute("SELECT count(*) FROM pg_extension WHERE extname = 'vector'").fetchone()[0]
             users = conn.execute("SELECT count(*) FROM users").fetchone()[0]
-        result["database"] = {"status": "ok", "tables": tables, "pgvector": bool(has_vector), "users": users}
+            clauses = conn.execute("SELECT count(*) FROM policy_chunks").fetchone()[0]
+        result["database"] = {"status": "ok", "tables": tables, "pgvector": bool(has_vector), "users": users,
+                              "policy_clauses": clauses}
     except Exception as e:
         result["database"] = {"status": "error", "detail": str(e)}
 
     try:
-        redis.Redis.from_url(REDIS_URL, socket_connect_timeout=3).ping()
+        redis.Redis.from_url(settings.redis_url, socket_connect_timeout=3).ping()
         result["redis"] = {"status": "ok"}
     except Exception as e:
         result["redis"] = {"status": "error", "detail": str(e)}
 
     try:
-        exists = minio_client().bucket_exists(MINIO_BUCKET)
-        result["minio"] = {"status": "ok", "bucket": MINIO_BUCKET, "bucket_exists": exists}
+        exists = storage.client().bucket_exists(settings.minio_bucket)
+        result["minio"] = {"status": "ok", "bucket": settings.minio_bucket, "bucket_exists": exists}
     except Exception as e:
         result["minio"] = {"status": "error", "detail": str(e)}
 
+    result["workflow_mode"] = settings.workflow_mode
     return result

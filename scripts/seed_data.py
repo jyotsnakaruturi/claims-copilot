@@ -243,7 +243,7 @@ PAST_CLAIMS = [
      "outcome": "rejected", "reviewer": "karthik.menon@example.com", "fault": "Policy Holder", "police": False,
      "witness": True, "failed_rule": "coverage",
      "reason": "Engine damage from driving through water is consequential loss, excluded without the engine protection add-on."},
-    {"policy": "demo_venue", "accident_days_ago": 95, "damage": "tail_lamp", "amount": 9850,
+    {"policy": "meera_brezza", "accident_days_ago": 60, "damage": "tail_lamp", "amount": 9850,
      "outcome": "auto", "fault": "Policy Holder", "police": False, "witness": True},
     # Scenario 5 re-uses this claim's invoice number
     {"policy": "anjali_baleno", "accident_days_ago": 70, "damage": "front_bumper", "amount": 14200,
@@ -295,9 +295,10 @@ SCENARIOS = [
      "location": "Village road near Shankarpally, Ranga Reddy district", "area": "Rural",
      "fault": "Policy Holder", "police": False, "witness": False,
      "expected": {"decision": "human_review", "failing_rules": ["fraud"], "fraud_risk_level": "High",
-                  "status_after_workflow": "Pending review",
+                  "status_after_workflow": "Escalated",
                   "notes": "Brand-new policy, young policyholder who moved 45 days ago, night accident with no police "
-                           "report or witness. The amount is just under Rs 20,000 so fraud is the only rule that stops it."}},
+                           "report or witness. The amount is just under Rs 20,000 so fraud is the only rule that stops it. "
+                           "Suspicious claims are escalated to a manager."}},
     {"id": 7, "title": "Fraud service switched off",
      "policy": "meera_brezza", "accident_days_ago": 8, "damage": "door_scrape", "amount": 12500,
      "location": "Baner Road, Pune", "area": "Urban",
@@ -570,8 +571,10 @@ def scanned_pdf(text: str) -> bytes:
 # ---------------------------------------------------------------------------
 
 class Seeder:
-    def __init__(self, conn: psycopg.Connection, minio: Minio, bucket: str, rng: random.Random):
+    def __init__(self, conn: psycopg.Connection, minio: Minio, bucket: str, rng: random.Random,
+                 output_dir: Path = GENERATED_DIR):
         self.conn, self.minio, self.bucket, self.rng = conn, minio, bucket, rng
+        self.output_dir = output_dir
         self.today = date.today()
         self.now = datetime.now(IST).replace(second=0, microsecond=0)
         self.users: dict[str, int] = {}          # email -> id
@@ -714,7 +717,7 @@ class Seeder:
         return docs
 
     def store_documents(self, claim: dict, docs: list[dict], uploaded_at: datetime, with_fields: bool):
-        folder = GENERATED_DIR / "documents" / claim["claim_number"]
+        folder = self.output_dir / "documents" / claim["claim_number"]
         folder.mkdir(parents=True, exist_ok=True)
         for doc in docs:
             key = f"claims/{claim['claim_number']}/{doc['file_name']}"
@@ -758,7 +761,9 @@ class Seeder:
 
     def decision(self, claim_id: int, by: str, email: str | None, outcome: str, when: datetime,
                  reason: str, approved_loss: float | None = None, failed: list[str] | None = None):
-        rule_checks = {rule: rule not in (failed or []) for rule in RULES} if by == "decision_engine" else None
+        # Same shape as the decision engine's rule_checks: {rule: {passed, detail}}
+        rule_checks = ({rule: {"passed": rule not in (failed or []), "detail": "Historical claim (seed data)"}
+                        for rule in RULES} if by == "decision_engine" else None)
         user_id = self.users[email] if email else None
         self.conn.execute(
             "INSERT INTO decisions (claim_id, decided_by, user_id, outcome, rule_checks, approved_loss, reason, created_at) "
@@ -881,6 +886,30 @@ class Seeder:
                 # What the Document agent should extract from each file (ground truth for OCR tests)
                 "document_fields": {d["file_name"]: d["fields"] for d in docs},
             })
+        self.write_late_invoices()
+
+    def write_late_invoices(self):
+        """Scenario 3: the invoice the customer uploads later. Saved locally only (not in MinIO),
+        so a tester (or the end-to-end test) can upload it from the claim page."""
+        for raw, result in zip(SCENARIOS, self.scenario_results):
+            if not raw.get("no_invoice"):
+                continue
+            policy = self.policies[raw["policy"]]
+            accident = date.fromisoformat(result["accident_date"])
+            day = min(accident + timedelta(days=2), self.today)
+            garage = GARAGES[policy["owner_row"]["city"]]
+            inv = {"document_type": "repair_invoice", "invoice_number": self.next_invoice_number(garage, day),
+                   "invoice_date": day.isoformat(), **self.doc_header(policy), **make_bill(raw["damage"], raw["amount"])}
+            folder = self.output_dir / "documents" / result["claim_number"] / "to_upload"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "repair_invoice.pdf").write_bytes(invoice_pdf(inv))
+            payment = min(policy["remaining"], max(0.0, raw["amount"] - float(policy["deductible"])))
+            result["expected"]["upload_later"] = {
+                "doc_type": "repair_invoice",
+                "file": f"documents/{result['claim_number']}/to_upload/repair_invoice.pdf",
+                "fields": inv}
+            result["expected"]["after_upload"] = {"decision": "auto_approved", "failing_rules": [],
+                                                  "final_status": "Paid", "payment_amount": payment}
 
     # --- the whole run -----------------------------------------------------
 
@@ -941,52 +970,48 @@ def reset(conn: psycopg.Connection, minio: Minio, bucket: str):
         print(f"Could not delete {error.name}: {error.message}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Create synthetic users, policies, claims and the 8 test scenarios.")
-    parser.add_argument("--reset", action="store_true",
-                        help="delete all claims, policies, claim files and non-demo users first, then recreate")
-    args = parser.parse_args()
+class SeedError(RuntimeError):
+    pass
 
+
+def run_seed(reset_first: bool = False, output_dir: Path = GENERATED_DIR, check_fraud: bool = True) -> dict:
+    """Creates the data (used by main() and by the automated tests). Returns the scenarios.json content."""
     load_dotenv(PROJECT_ROOT / ".env")
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
-        sys.exit("DATABASE_URL is not set. Copy .env.example to .env and fill it in.")
+        raise SeedError("DATABASE_URL is not set. Copy .env.example to .env and fill it in.")
     bucket = os.getenv("MINIO_BUCKET", "claim-documents")
-    minio = Minio(os.getenv("MINIO_ENDPOINT", "localhost:9000"),
+    minio = Minio(os.getenv("MINIO_ENDPOINT", ""),
                   access_key=os.getenv("MINIO_ROOT_USER"), secret_key=os.getenv("MINIO_ROOT_PASSWORD"),
                   secure=os.getenv("MINIO_SECURE", "false").lower() == "true")
     try:
         if not minio.bucket_exists(bucket):
             minio.make_bucket(bucket)
     except Exception as e:
-        sys.exit(f"Cannot reach MinIO at {os.getenv('MINIO_ENDPOINT')}: {e}\nIs Docker running? docker compose up -d")
-
+        raise SeedError(f"Cannot reach MinIO at {os.getenv('MINIO_ENDPOINT')}: {e}\n"
+                        "Is Docker running? docker compose up -d") from e
     try:
         conn = psycopg.connect(database_url, connect_timeout=5)
     except Exception as e:
-        sys.exit(f"Cannot reach PostgreSQL: {e}\nIs Docker running? docker compose up -d")
+        raise SeedError(f"Cannot reach PostgreSQL: {e}\nIs Docker running? docker compose up -d") from e
 
     with conn:
         has_columns = conn.execute(
             "SELECT count(*) FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'date_of_birth'"
         ).fetchone()[0]
         if not has_columns:
-            sys.exit("The database is missing the fraud feature columns. Apply db/migrations/002_fraud_features.sql first.")
-
+            raise SeedError("The database is missing the fraud feature columns. "
+                            "Apply db/migrations/002_fraud_features.sql first.")
         already = conn.execute("SELECT (SELECT count(*) FROM policies) + (SELECT count(*) FROM claims)").fetchone()[0]
-        if already and not args.reset:
-            sys.exit("The database already has policies or claims. Run again with --reset to wipe and recreate them.")
-        if args.reset:
+        if already and not reset_first:
+            raise SeedError("The database already has policies or claims. Run again with --reset to wipe and recreate them.")
+        if reset_first:
             reset(conn, minio, bucket)
-            print("Reset: removed claims, policies, claim files and non-demo users.")
-
-        seeder = Seeder(conn, minio, bucket, random.Random(SEED))
+        seeder = Seeder(conn, minio, bucket, random.Random(SEED), output_dir)
         seeder.run()
     conn.close()  # the `with` block committed everything in one transaction
 
-    fraud = fraud_check(seeder)
-    threshold = float(os.getenv("FRAUD_RISK_THRESHOLD", "0.5"))
-    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    fraud = fraud_check(seeder) if check_fraud else None
     for result in seeder.scenario_results:
         score = fraud.get(result["scenario"]) if fraud else None
         result["fraud_check_at_seed"] = (
@@ -996,26 +1021,43 @@ def main():
         "generated_at": seeder.now.isoformat(),
         "reference_date": seeder.today.isoformat(),
         "auto_approve_limit": float(os.getenv("AUTO_APPROVE_LIMIT", "20000")),
-        "fraud_risk_threshold": threshold,
+        "fraud_risk_threshold": float(os.getenv("FRAUD_RISK_THRESHOLD", "0.5")),
         "password_for_all_users": PASSWORD,
         "rules": RULES,
+        "counts": {"users": len(seeder.users), "policies": len(seeder.policies), "past_claims": len(PAST_CLAIMS),
+                   "scenarios": len(SCENARIOS), **seeder.counts},
         "scenarios": seeder.scenario_results,
     }
-    (GENERATED_DIR / "scenarios.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "scenarios.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+    return out
 
-    past = len(PAST_CLAIMS)
-    print(f"\nGenerated: users {len(seeder.users)} | policies {len(seeder.policies)} | "
-          f"claims {past} past + {len(SCENARIOS)} test scenarios | documents {seeder.counts['documents']} | "
-          f"payments {seeder.counts['payments']}")
+
+def main():
+    parser = argparse.ArgumentParser(description="Create synthetic users, policies, claims and the 8 test scenarios.")
+    parser.add_argument("--reset", action="store_true",
+                        help="delete all claims, policies, claim files and non-demo users first, then recreate")
+    args = parser.parse_args()
+    try:
+        out = run_seed(args.reset)
+    except SeedError as e:
+        sys.exit(str(e))
+    if args.reset:
+        print("Reset: removed claims, policies, claim files and non-demo users.")
+
+    c = out["counts"]
+    threshold = out["fraud_risk_threshold"]
+    print(f"\nGenerated: users {c['users']} | policies {c['policies']} | claims {c['past_claims']} past + "
+          f"{c['scenarios']} test scenarios | documents {c['documents']} | payments {c['payments']}")
     print(f"Expected results: {GENERATED_DIR / 'scenarios.json'}")
     print(f"PDF copies:       {GENERATED_DIR / 'documents'}\n")
     print(f"{'#':<3}{'Claim':<17}{'Customer':<27}{'Amount':>11}  {'Fraud':<14}Expected")
     problems = []
-    for r in seeder.scenario_results:
+    for r in out["scenarios"]:
         exp = r["expected"]
         outcome = exp.get("decision") or exp.get("status_after_workflow")
         rules = ", ".join(exp["failing_rules"]) or "none"
-        score = fraud.get(r["scenario"]) if fraud else None
+        score = r["fraud_check_at_seed"]
         fraud_text = f"{score['score']:.2f} {score['risk_level']}" if score else "-"
         print(f"{r['scenario']:<3}{r['claim_number']:<17}{r['customer_email']:<27}{inr(r['claimed_amount']):>11}  "
               f"{fraud_text:<14}{outcome} (fails: {rules})")
@@ -1025,7 +1067,8 @@ def main():
                 problems.append(f"scenario {r['scenario']}: fraud score {score['score']} vs threshold {threshold}")
     if problems:
         print("\nWARNING: the fraud model does not agree with the expected results:\n  " + "\n  ".join(problems))
-    print("\nLog in with any user above, password Demo@1234. Browse the files at http://localhost:9001")
+    print("\nNext: process the 8 scenarios through the app (they are 'Submitted' claims).")
+    print("Log in with any user above, password Demo@1234. Browse the files at http://localhost:9001")
 
 
 if __name__ == "__main__":

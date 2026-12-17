@@ -1,5 +1,9 @@
 # Add every new package here the moment you install it.
 # Once things work, run `pip freeze > requirements.lock.txt` to record exact versions.
+#
+# PyTorch: install the small CPU-only build FIRST (the default GPU build is several GB):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+# then: pip install -r requirements.txt
 
 # API
 fastapi
@@ -7,11 +11,26 @@ uvicorn[standard]
 python-multipart
 python-dotenv
 pydantic
+pyjwt
 
 # Services
 psycopg[binary]
 redis
 minio
+celery
+
+# Agents and workflow
+langgraph
+mcp
+httpx
+
+# Documents: PDF text and rendering, OCR (needs the Tesseract program: in the Docker image, or install it)
+pypdfium2
+pytesseract
+pillow
+
+# Embeddings for policy RAG (all-MiniLM-L6-v2)
+sentence-transformers
 
 # LLM APIs
 google-genai
@@ -24,5 +43,8 @@ scikit-learn
 xgboost-cpu
 joblib
 
-# Synthetic data generator (scripts/seed_data.py): PDF invoices, estimates, accident reports
+# Synthetic data generator (scripts/seed_data.py) and policy wording PDFs
 fpdf2
+
+# Tests
+pytest
