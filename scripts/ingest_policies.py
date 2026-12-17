@@ -86,10 +86,9 @@ def chunk_pdf(path: Path) -> list[dict]:
     return chunks
 
 
-def main():
-    pdfs = sorted(POLICY_DIR.glob("*.pdf"))
-    if not pdfs:
-        sys.exit("No PDFs in data/policies. Run scripts/make_policy_wording.py first, or add wording PDFs there.")
+def ingest(pdfs: list[Path] | None = None, verbose: bool = True) -> int:
+    """Chunks, embeds and stores every policy PDF. Returns the number of clauses stored."""
+    pdfs = pdfs if pdfs is not None else sorted(POLICY_DIR.glob("*.pdf"))
     total = 0
     with connect() as conn:
         for path in pdfs:
@@ -104,8 +103,15 @@ def main():
                     "VALUES (%s, %s, %s, %s, %s, %s, %s::vector)",
                     (ptype, path.name, c["section"], c["clause_no"], c["page"], c["text"], to_pgvector(v)))
             total += len(chunks)
-            print(f"{path.name}: {len(chunks)} clauses ({ptype})")
-    print(f"Stored {total} clauses in policy_chunks.")
+            if verbose:
+                print(f"{path.name}: {len(chunks)} clauses ({ptype})")
+    return total
+
+
+def main():
+    if not list(POLICY_DIR.glob("*.pdf")):
+        sys.exit("No PDFs in data/policies. Run scripts/make_policy_wording.py first, or add wording PDFs there.")
+    print(f"Stored {ingest()} clauses in policy_chunks.")
 
 
 if __name__ == "__main__":

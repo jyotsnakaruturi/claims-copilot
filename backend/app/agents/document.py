@@ -82,10 +82,14 @@ REG = r"([A-Z]{2}[\s-]?\d{1,2}[\s-]?[A-Z]{1,3}[\s-]?\d{3,4})"
 
 
 def to_amount(text: str | None) -> float | None:
+    """'1,23,456.50', 'Rs. 9,850', 'INR 500', '₹500/-' -> a number (None if there is no number)."""
     if not text:
         return None
+    match = re.search(r"\d[\d,]*(?:\.\d+)?", text)
+    if not match:
+        return None
     try:
-        return round(float(text.replace(",", "")), 2)
+        return round(float(match.group().replace(",", "")), 2)
     except ValueError:
         return None
 
