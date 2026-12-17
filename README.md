@@ -36,6 +36,21 @@ notebooks/    Fraud model training and QLoRA fine-tuning (Colab)
 
 Demo users (local only, password `Demo@1234`): customer@example.com, approver@example.com, manager@example.com, admin@example.com.
 
+## Demo data (synthetic)
+
+With the Docker services running, from the project folder:
+
+```
+backend\.venv\Scripts\python.exe scripts\seed_data.py           # first time
+backend\.venv\Scripts\python.exe scripts\seed_data.py --reset   # wipe and recreate (before a demo, after testing)
+```
+
+It creates 10 users (the 4 demo users + 5 customers + 1 approver, all `Demo@1234`), 10 policies, 12 past claims with PDFs, decisions and simulated payments, and the 8 test scenarios as new claims. No API calls, so it costs nothing. `--reset` deletes all claims, policies, claim files and non-demo users first.
+
+- `data/generated/scenarios.json`: each scenario's claim number, expected result and the fields its documents contain (for tests and OCR checks)
+- `data/generated/documents/`: local copies of every PDF; the same files are in MinIO under `claims/<claim number>/`
+- The demo customer (customer@example.com) owns scenarios 1, 3 and 8.
+
 ## Deploying to Azure (later)
 
 Develop on laptops, push to GitHub, then on the Azure VM: `git pull` and `docker compose up -d --build`.

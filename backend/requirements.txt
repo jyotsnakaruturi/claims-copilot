@@ -23,3 +23,6 @@ numpy
 scikit-learn
 xgboost-cpu
 joblib
+
+# Synthetic data generator (scripts/seed_data.py): PDF invoices, estimates, accident reports
+fpdf2
