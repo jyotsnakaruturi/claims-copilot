@@ -1,17 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api, openDocument } from '../../api'
+import { api } from '../../api'
 import { useAuth } from '../../auth'
-import { Badge, Card, DefinitionList, ErrorBox, Field, Loading, PassFail, RiskBadge, StatusBadge, useApi } from '../../components'
-import { DOC_LABELS, RULE_LABELS, date, dateTime, inr } from '../../format'
+import { Badge, Card, DefinitionList, Due, ErrorBox, Field, Loading, PassFail, RiskBadge, StatusBadge, useApi } from '../../components'
+import { DOC_LABELS, RULE_LABELS, date, dateTime, inr, nice, today, versionTexts } from '../../format'
+import { Assignment, Disputes, Duplicates } from './CaseWork'
+import { Clause } from './Clause'
+import { DocumentFields, EarlierVersions } from './Evidence'
 
-const EDITABLE = {
-  repair_invoice: ['invoice_number', 'invoice_date', 'total', 'vehicle_reg_no', 'policy_number'],
-  repair_estimate: ['estimate_number', 'estimate_date', 'total', 'vehicle_reg_no'],
-  accident_report: ['accident_date', 'vehicle_reg_no', 'policy_number', 'fir_number'],
-}
 const RULE_ORDER = Object.keys(RULE_LABELS)
-const nice = k => k.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase())
 
 function Summary({ summary }) {
   if (!summary) return <Card title="Claim summary"><p className="muted">No summary yet.</p></Card>
@@ -58,72 +55,6 @@ function Rules({ decisions }) {
   )
 }
 
-function DocumentFields({ doc, canEdit, onSaved }) {
-  const [editing, setEditing] = useState(false)
-  const [values, setValues] = useState({})
-  const [error, setError] = useState('')
-  const fields = doc.fields || {}
-  const editable = EDITABLE[doc.doc_type] || []
-
-  async function save() {
-    setError('')
-    const changed = Object.fromEntries(Object.entries(values).filter(([k, v]) => String(fields[k] ?? '') !== v))
-    if (Object.keys(changed).length === 0) { setEditing(false); return }
-    if ('total' in changed) changed.total = Number(changed.total)
-    try {
-      await api(`/documents/${doc.id}/fields`, { method: 'PATCH', json: { fields: changed } })
-      setEditing(false)
-      onSaved()
-    } catch (e) { setError(e.message) }
-  }
-
-  const shown = Object.entries(fields).filter(([k, v]) => !['line_items', 'document_type', 'read_by', 'error', 'corrected_by'].includes(k) && typeof v !== 'object')
-  return (
-    <div className="doc-block">
-      <div className="doc-head">
-        <div>
-          <strong>{DOC_LABELS[doc.doc_type] || doc.doc_type}</strong> <span className="muted small">{doc.file_name}</span>
-          <div className="small muted">
-            {fields.read_by ? `Read by ${fields.read_by === 'ocr' ? 'OCR (scanned)' : 'PDF text'}` : 'Not read'}
-            {doc.confidence != null && ` · confidence ${Math.round(doc.confidence * 100)}%`}
-            {fields.corrected_by && ` · corrected by ${fields.corrected_by}`}
-          </div>
-        </div>
-        <div className="row-gap">
-          <button className="btn btn-link" onClick={() => openDocument(doc.id)}>Open file</button>
-          {canEdit && editable.length > 0 && doc.fields && !editing && (
-            <button className="btn btn-link" onClick={() => { setValues(Object.fromEntries(editable.map(k => [k, String(fields[k] ?? '')]))); setEditing(true) }}>Correct fields</button>
-          )}
-        </div>
-      </div>
-      {fields.error && <div className="alert alert-warning small">{fields.error}</div>}
-      {doc.missing_fields?.length > 0 && <div className="small warn-text">Could not read: {doc.missing_fields.map(nice).join(', ')}</div>}
-      {editing ? (
-        <div className="stack">
-          <div className="grid-3">
-            {editable.map(k => (
-              <Field key={k} label={nice(k)}><input value={values[k]} onChange={e => setValues({ ...values, [k]: e.target.value })} /></Field>
-            ))}
-          </div>
-          <ErrorBox error={error} />
-          <div className="row-gap"><button className="btn btn-primary" onClick={save}>Save correction</button><button className="btn btn-ghost" onClick={() => setEditing(false)}>Cancel</button></div>
-        </div>
-      ) : shown.length > 0 && (
-        <dl className="field-grid">
-          {shown.map(([k, v]) => <div key={k}><dt>{nice(k)}</dt><dd>{k === 'total' || k === 'subtotal' || k === 'gst' ? inr(v) : String(v)}</dd></div>)}
-        </dl>
-      )}
-      {fields.line_items?.length > 0 && !editing && (
-        <details className="more"><summary>{fields.line_items.length} line items</summary>
-          <table className="table table-compact"><tbody>
-            {fields.line_items.map((li, i) => <tr key={i}><td>{li.description}</td><td className="muted">{li.type}</td><td className="num">{inr(li.amount)}</td></tr>)}
-          </tbody></table>
-        </details>
-      )}
-    </div>
-  )
-}
-
 function PolicyCheck({ check }) {
   if (!check) return <Card title="Policy check"><p className="muted">Not checked.</p></Card>
   const tone = { covered: 'good', not_covered: 'critical', unclear: 'warning' }[check.verdict]
@@ -132,6 +63,8 @@ function PolicyCheck({ check }) {
     <Card title="Policy check" actions={<Badge tone={tone}>{nice(check.verdict)}</Badge>}>
       <DefinitionList items={[
         ['Policy in force', check.policy_active ? 'Yes' : 'No'],
+        check.wording_version && ['Wording on the loss date', `${ev.wording?.title || ev.wording?.document}, version ${check.wording_version}${check.loss_date ? ` (loss on ${date(check.loss_date)})` : ''}`],
+        check.endorsements && ['Endorsements on that date', check.endorsements.length ? check.endorsements.map(e => `${e.code} since ${date(e.effective_from)}`).join(', ') : 'None'],
         ['Deductible', inr(check.deductible)],
         ['Remaining cover', inr(check.coverage_limit)],
         check.exclusions?.length > 0 && ['Exclusions matched', check.exclusions.join(', ')],
@@ -139,48 +72,76 @@ function PolicyCheck({ check }) {
       {ev.reasons?.length > 0 && <ul className="small">{ev.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
       {ev.clauses?.length > 0 && (
         <details className="more"><summary>Policy clauses ({ev.clauses.length})</summary>
-          {ev.clauses.map((c, i) => (
-            <blockquote key={i} className="clause"><strong>Clause {c.clause}</strong> <span className="muted small">{c.document}, page {c.page}</span><div className="small">{c.text}</div></blockquote>
-          ))}
+          {ev.clauses.map((c, i) => <Clause key={i} c={c} />)}
         </details>
       )}
     </Card>
   )
 }
 
-function Duplicates({ check }) {
-  if (!check) return <Card title="Duplicates and history"><p className="muted">Not checked.</p></Card>
-  const m = check.matches || {}
-  return (
-    <Card title="Duplicates and history" actions={<Badge tone={check.is_clear ? 'good' : 'critical'}>{check.is_clear ? 'No duplicates' : 'Possible duplicate'}</Badge>}>
-      {(m.matches || []).map((x, i) => <div key={i} className="alert alert-error small">{x.detail} ({x.status})</div>)}
-      <DefinitionList items={[
-        ['Earlier claims by this customer', check.previous_claims_count],
-        ['Claims in the last 12 months', m.claims_last_12_months],
-        ['Earlier claims rejected', m.previous_rejected],
-      ]} />
-    </Card>
-  )
-}
-
 function Fraud({ fraud }) {
-  if (!fraud) return <Card title="Fraud risk"><p className="muted">Not scored (the fraud service was unavailable). Review the claim carefully.</p></Card>
+  if (!fraud) return <Card title="Fraud risk" actions={<RiskBadge />}><p className="muted">Not scored yet: the fraud service did not answer. The score is added automatically when it is back; until then the claim needs a person.</p></Card>
   const ind = fraud.indicators || {}
-  const threshold = ind.threshold ?? 0.5
+  const threshold = ind.threshold ?? 30
   return (
     <Card title="Fraud risk" actions={<RiskBadge level={fraud.risk_level} />}>
-      <div className="meter" role="img" aria-label={`Fraud score ${fraud.score.toFixed(2)}, threshold ${threshold}`}>
-        <div className="meter-track"><div className="meter-fill" style={{ width: `${Math.max(fraud.score * 100, 1)}%` }} /></div>
-        <div className="meter-ref" style={{ left: `${threshold * 100}%` }}><span>threshold {threshold.toFixed(2)}</span></div>
+      <div className="meter" role="img" aria-label={`Fraud score ${fraud.score.toFixed(0)} of 100, review from ${threshold}`}>
+        <div className="meter-track"><div className="meter-fill" style={{ width: `${Math.max(fraud.score, 1)}%` }} /></div>
+        <div className="meter-ref" style={{ left: `${threshold}%` }}><span>review from {threshold}</span></div>
       </div>
-      <p className="small">Score <strong>{fraud.score.toFixed(2)}</strong> (0 = no signs, 1 = strong signs). Model {fraud.model_version}.</p>
+      <p className="small">Score <strong>{fraud.score.toFixed(1)}</strong> of 100. Model {fraud.model_version}.</p>
       {ind.top_factors?.length > 0 && (
         <>
           <h3>Main reasons for the score</h3>
           <ul className="small">{ind.top_factors.map(f => <li key={f.feature}>{f.label}: <strong>{f.value}</strong></li>)}</ul>
         </>
       )}
+      {fraud.missing_inputs?.length > 0 && <p className="small">Not known when it was scored: {fraud.missing_inputs.join(', ')}.</p>}
       <p className="muted small">The score is a signal for review, never a reason to reject on its own.</p>
+    </Card>
+  )
+}
+
+// Receipts of every payment round, with each attempt (timeouts and receipt checks included)
+function Payments({ payments }) {
+  if (!payments.length) return null
+  return (
+    <Card title="Payment">
+      {payments.map(p => (
+        <div key={p.id} className="spaced">
+          <DefinitionList items={[
+            payments.length > 1 && ['Round', p.round],
+            [p.status === 'completed' ? 'Paid' : 'Amount', inr(p.amount)],
+            ['Reference', p.transaction_ref || '—'],
+            ['Status', p.status],
+            p.last_error && ['Last error', p.last_error],
+          ]} />
+          {p.attempts.length > 0 && (
+            <details className="more"><summary>Attempts ({p.attempts.length})</summary>
+              <ul className="small">{p.attempts.map((a, i) => <li key={i}>{dateTime(a.created_at)} · {nice(a.action)}: {nice(a.outcome)}{a.detail && ` (${a.detail})`}</li>)}</ul>
+            </details>
+          )}
+        </div>
+      ))}
+    </Card>
+  )
+}
+
+function Activity({ audit }) {
+  const changes = a => Object.keys({ ...a.before, ...a.after })
+    .map(k => `${nice(k)}: ${a.before && k in a.before ? `${a.before[k] ?? 'empty'} → ` : ''}${a.after?.[k] ?? 'empty'}`).join(', ')
+  return (
+    <Card title="Activity">
+      <ul className="timeline">
+        {audit.map((a, i) => (
+          <li key={i}>
+            <span className="muted small">{dateTime(a.created_at)} · {a.actor}{a.actor_role && ` (${a.actor_role})`}</span> {nice(a.action)}
+            {(a.before || a.after) && <div className="small">{changes(a)}</div>}
+            {a.reason && <div className="small muted">{a.reason}</div>}
+            {a.versions && <div className="small muted">{versionTexts(a.versions).join(' · ')}</div>}
+          </li>
+        ))}
+      </ul>
     </Card>
   )
 }
@@ -190,6 +151,8 @@ function Actions({ data, user, onDone }) {
   const [approved, setApproved] = useState(String(claim.claimed_amount))
   const [reason, setReason] = useState('')
   const [docs, setDocs] = useState([])
+  const [due, setDue] = useState('')
+  const [code, setCode] = useState('other')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [result, setResult] = useState('')
@@ -203,7 +166,28 @@ function Actions({ data, user, onDone }) {
     : ''
   const amount = Number(approved || 0)
   const overLimit = amount > Number(user.approval_limit || 0)
-  const payout = Math.min(Number(policy.remaining_limit), Math.max(0, amount - Number(policy.deductible)))
+  const paidBefore = data.payments.filter(p => p.status === 'completed').reduce((sum, p) => sum + Number(p.amount), 0)
+  const payout = Math.max(0, Math.min(Number(policy.remaining_limit) + paidBefore, Math.max(0, amount - Number(policy.deductible))) - paidBefore)
+  const reopened = claim.reopen_count > 0 && claim.reopened_from
+  const unpaid = ['Approved', 'Payment initiated'].includes(claim.status)
+
+  const paidText = (p, problem) => p?.transaction_ref
+    ? `Approved and paid ${inr(p.amount)} (${p.transaction_ref}).`
+    : `Approved. ${problem || 'The payment service has not confirmed the payment yet. We look for the receipt before trying again, so it is paid only once.'}`
+
+  async function send(name, path, text) {
+    setError('')
+    setBusy(name)
+    try {
+      setResult(text(await api(path, { method: 'POST' })))
+      onDone()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy('')
+    }
+  }
+  const recheck = () => send('recheck', `/claims/${claim.id}/reprocess`, () => 'The checks are running again.')
 
   async function act(action) {
     setError('')
@@ -213,9 +197,11 @@ function Actions({ data, user, onDone }) {
     try {
       const body = { action, reason }
       if (action === 'approve') body.approved_loss = amount
-      if (action === 'request_documents') body.documents = docs
+      if (action === 'request_documents') Object.assign(body, { documents: docs, due_date: due || null })
+      if (action === 'reject') body.reason_code = code
       const r = await api(`/claims/${claim.id}/review`, { method: 'POST', json: body })
-      setResult(action === 'approve' ? `Approved and paid ${inr(r.payment.amount)} (${r.payment.transaction_ref}).` : `Done: ${r.status}.`)
+      setResult(action !== 'approve' ? `Done: ${r.status}${r.due_date ? `, answer expected by ${date(r.due_date)}` : ''}.` : paidText(r.payment, r.payment_error))
+      setReason('')
       onDone()
     } catch (e) {
       setError(e.message)
@@ -225,10 +211,12 @@ function Actions({ data, user, onDone }) {
   }
 
   return (
-    <Card title="Your decision" className="sticky">
+    <Card title="Your decision">
       {result && <div className="alert alert-success">{result}</div>}
       {blocked ? <p className="muted">{blocked}</p> : (
         <div className="stack">
+          {reopened && <div className="alert alert-info small">Reopened claim: it was {claim.reopened_from}{paidBefore > 0 && ` and ${inr(paidBefore)} was paid`}. Only a higher amount leads to another payment.</div>}
+          {data.payment_block && <div className="alert alert-error small">{data.payment_block}</div>}
           <Field label="Approved repair cost (₹)" hint={`Claimed ${inr(claim.claimed_amount)}. Pays ${inr(payout)} after the ${inr(policy.deductible)} deductible.`}>
             <input type="number" min="1" max={claim.claimed_amount} step="0.01" value={approved} onChange={e => setApproved(e.target.value)} />
           </Field>
@@ -242,7 +230,7 @@ function Actions({ data, user, onDone }) {
               </div>
             </div>
           ) : (
-            <button className="btn btn-good" disabled={!!busy || overLimit || amount <= 0 || amount > claim.claimed_amount} onClick={() => setConfirming(true)}>
+            <button className="btn btn-good" disabled={!!busy || overLimit || !!data.payment_block || amount <= 0 || amount > claim.claimed_amount} onClick={() => setConfirming(true)}>
               Approve and pay
             </button>
           )}
@@ -258,12 +246,36 @@ function Actions({ data, user, onDone }) {
               </label>
             ))}
           </fieldset>
+          <Field label="Answer needed by (optional)" hint="Without a date the customer gets the usual number of days.">
+            <input type="date" min={today()} value={due} onChange={e => setDue(e.target.value)} />
+          </Field>
           <div className="btn-col">
             <button className="btn" disabled={!!busy} onClick={() => act('request_documents')}>Ask for documents</button>
             {user.role === 'approver' && <button className="btn" disabled={!!busy} onClick={() => act('escalate')}>Escalate to manager</button>}
-            <button className="btn btn-danger" disabled={!!busy} onClick={() => act('reject')}>Reject</button>
+            <button className="btn" disabled={!!busy} onClick={recheck}>{busy === 'recheck' ? 'Checking…' : 'Run the checks again'}</button>
+            {reopened && <button className="btn" disabled={!!busy} onClick={() => act('uphold')}>Keep the earlier decision</button>}
           </div>
+          {claim.reopened_from !== 'Paid' && (
+            <>
+              <hr />
+              <Field label="Kind of rejection">
+                <select value={code} onChange={e => setCode(e.target.value)}>
+                  <option value="other">Other reason</option>
+                  <option value="not_covered">Not covered by the policy</option>
+                  <option value="documents">Documents missing or wrong</option>
+                  <option value="duplicate">Duplicate claim</option>
+                  <option value="fraud_suspected">Suspected fraud</option>
+                </select>
+              </Field>
+              <button className="btn btn-danger" disabled={!!busy} onClick={() => act('reject')}>Reject</button>
+            </>
+          )}
         </div>
+      )}
+      {unpaid && (
+        <button className="btn" disabled={!!busy} onClick={() => send('pay', `/claims/${claim.id}/pay`, p => paidText(p))}>
+          {busy === 'pay' ? 'Checking…' : 'Check the receipt and finish the payment'}
+        </button>
       )}
       <ErrorBox error={error} />
     </Card>
@@ -273,11 +285,17 @@ function Actions({ data, user, onDone }) {
 export default function Review() {
   const { id } = useParams()
   const { user } = useAuth()
-  const { data, error, loading, reload } = useApi(`/claims/${id}`)
+  const [poll, setPoll] = useState(0)
+  const { data, error, loading, reload } = useApi(`/claims/${id}`, { poll })
+  const working = ['Submitted', 'Processing'].includes(data?.claim.status)
+  useEffect(() => { setPoll(working ? 3000 : 0) }, [working])  // follow the checks while they run
 
   if (loading && !data) return <Loading />
   if (error && !data) return <ErrorBox error={error} />
-  const { claim, customer, policy, documents, decisions, payment, assigned_to } = data
+  const { claim, customer, policy, decisions, assigned_to, sla, job } = data
+  const documents = data.documents.filter(d => !d.superseded_by)
+  const isManager = user.role === 'manager'
+  const refresh = () => reload(true)
   const canEdit = ['Pending review', 'Escalated'].includes(claim.status)
 
   return (
@@ -288,37 +306,38 @@ export default function Review() {
           <h1>{claim.claim_number} <span className="muted">· {inr(claim.claimed_amount)}</span></h1>
           <p className="muted">{customer.full_name} · {policy.vehicle_make} {policy.vehicle_model} {policy.vehicle_reg_no} · assigned to {assigned_to ? assigned_to.full_name : 'nobody'}</p>
         </div>
-        <StatusBadge status={claim.status} />
+        <div className="row-gap">{sla.due_at && <Due at={sla.due_at} overdue={sla.overdue} />}<StatusBadge status={claim.status} /></div>
       </div>
+      {job?.last_error && ['failed', 'retrying'].includes(job.status) && (
+        <div className="alert alert-error spaced">The automatic checks {job.status === 'failed' ? 'failed' : 'are being tried again'} (attempt {job.attempts} of {job.max_attempts}): {job.last_error}</div>
+      )}
+      {data.document_request && (
+        <div className="alert alert-warning spaced">Waiting for the customer until {date(data.document_request.due_date)}: {data.document_request.message}{data.document_request.reminded_at && ` Reminder sent ${dateTime(data.document_request.reminded_at)}.`}</div>
+      )}
 
       <div className="review-grid">
         <div className="stack">
           <Summary summary={data.summary} />
           <Rules decisions={decisions} />
           <Card title={`Documents (${documents.length})`}>
-            {documents.map(d => <DocumentFields key={d.id} doc={d} canEdit={canEdit} onSaved={() => reload(true)} />)}
+            {documents.map(d => <DocumentFields key={d.id} doc={d} corrections={data.corrections} minConfidence={data.min_confidence} canEdit={canEdit} onSaved={refresh} />)}
+            <EarlierVersions documents={data.documents.filter(d => d.superseded_by)} />
           </Card>
           <div className="grid-2 align-start">
             <PolicyCheck check={data.policy_check} />
             <div className="stack">
               <Fraud fraud={data.fraud} />
-              <Duplicates check={data.duplicate_check} />
+              <Duplicates claim={claim} check={data.duplicate_check} isManager={isManager} onDone={refresh} />
             </div>
           </div>
-          <Card title="Activity">
-            <ul className="timeline">
-              {data.audit.map((a, i) => <li key={i}><span className="muted small">{dateTime(a.created_at)} · {a.actor}</span> {nice(a.action)}</li>)}
-            </ul>
-          </Card>
+          <Activity audit={data.audit} />
         </div>
 
-        <aside className="stack">
-          <Actions data={data} user={user} onDone={() => reload(true)} />
-          {payment && (
-            <Card title="Payment">
-              <DefinitionList items={[['Paid', inr(payment.amount)], ['Reference', payment.transaction_ref], ['Status', payment.status]]} />
-            </Card>
-          )}
+        <aside className="stack side">
+          <Actions data={data} user={user} onDone={refresh} />
+          <Payments payments={data.payments} />
+          <Disputes claim={claim} disputes={data.disputes} isManager={isManager} onDone={refresh} />
+          <Assignment claim={claim} assignedTo={assigned_to} history={data.assignments} isManager={isManager} onDone={refresh} />
           <Card title="Claim">
             <DefinitionList items={[
               ['Accident', `${date(claim.accident_date)}, ${claim.accident_location} (${claim.accident_area})`],

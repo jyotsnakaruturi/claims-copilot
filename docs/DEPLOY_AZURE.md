@@ -1,10 +1,11 @@
 # Deploying to an Azure Ubuntu VM
 
-One VM runs everything with Docker Compose: PostgreSQL + pgvector, Redis, MinIO, the FastAPI backend, one Celery worker, Caddy (serves the React app and HTTPS) and, optionally, llama.cpp with the fine-tuned Qwen model.
+One VM runs everything with Docker Compose: PostgreSQL + pgvector, Redis, MinIO, the FastAPI backend, one Celery worker, the fraud and payment services, Caddy (serves the React app and HTTPS) and, optionally, llama.cpp with the fine-tuned Qwen model.
 
 ```
 Internet ──443──> Caddy (web) ──/api──> backend ──> PostgreSQL, MinIO, Redis
-                      │                     └──> Celery worker (OCR, embeddings, fraud model, summaries) ──> llama.cpp
+                      │                     ├──> Celery worker (OCR, embeddings, summaries) ──> llama.cpp
+                      │                     └──> fraud service (XGBoost), payment service (simulated)
                       └── React app (static files)
 ```
 
@@ -87,7 +88,9 @@ cp .env.example .env && chmod 600 .env && nano .env
 | `JWT_SECRET` | `openssl rand -base64 48` |
 | `GEMINI_API_KEY`, `GROQ_API_KEY` | keys made for the server (rotate any key that was ever shared) |
 | `SUMMARY_PROVIDERS` | `llm_server,gemini,template` (or `gemini,template` without llama.cpp) |
-| `FRAUD_RISK_THRESHOLD` | the threshold saved with your trained model |
+| `FRAUD_REVIEW_SCORE`, `FRAUD_HIGH_SCORE` | `30` and `60` (scores from here on go to review, or to a manager) |
+| `SERVICE_KEY` | optional: `openssl rand -hex 24`. Without it, the key between the services is made from `JWT_SECRET` |
+| `CLAMAV_HOST` | optional: the host of a ClamAV server, to scan every upload for viruses |
 
 `DATABASE_URL`, `REDIS_URL` and `MINIO_ENDPOINT` in `.env` are ignored inside Docker: Compose points them at the `db`, `redis` and `minio` containers.
 
@@ -106,6 +109,14 @@ Load the policy wording (once, and again whenever the PDFs in `data/policies/` c
 
 ```bash
 docker compose exec backend python /srv/scripts/ingest_policies.py
+```
+
+Database changes (`db/migrations/`) are applied when the API starts, also after an update. To apply them yourself: `docker compose exec backend python /srv/scripts/migrate.py`.
+
+Add another insurer, with its first admin (the password is typed at a hidden prompt):
+
+```bash
+docker compose exec backend python /srv/scripts/create_insurer.py northstar "Northstar Motor Insurance" admin@northstar.example "Nisha Varma"
 ```
 
 Open `https://<DOMAIN>/health`: every service should say `ok` and `policy_clauses` should be above 0.
@@ -132,7 +143,8 @@ Short alias: `alias dc='docker compose -f docker-compose.yml -f docker-compose.p
 | Task | Command |
 |---|---|
 | Deploy a new version | `git pull && dc up -d --build` |
-| Logs | `dc logs -f --tail 100 backend worker` |
+| Logs | `dc logs -f --tail 100 backend worker fraud payments` |
+| Failed jobs | the Jobs page (manager or admin); failed jobs can be started again there |
 | Restart after changing `.env` | `dc up -d` |
 | Database shell | `dc exec db psql -U claims claims` |
 | Stop everything (keeps data) | `dc down` |
@@ -146,7 +158,7 @@ crontab -e
 0 2 * * * cd ~/capstone_project && docker compose exec -T db pg_dump -U claims claims | gzip > ~/backups/claims-$(date +\%F).sql.gz && find ~/backups -mtime +14 -delete
 ```
 
-Restore: `gunzip -c backup.sql.gz | docker compose exec -T db psql -U claims claims`. Claim files are in the `miniodata` Docker volume; back it up with `docker run --rm -v capstone_project_miniodata:/data -v ~/backups:/b alpine tar czf /b/minio-$(date +%F).tgz /data`.
+Restore: `gunzip -c backup.sql.gz | docker compose exec -T db psql -U claims claims`. Claim files are in the `miniodata` Docker volume; back it up with `docker run --rm -v capstone_project_miniodata:/data -v ~/backups:/b alpine tar czf /b/minio-$(date +%F).tgz /data`. The payment service keeps its receipts in the `ledger` volume: back up `capstone_project_ledger` the same way, because payment recovery looks for receipts there.
 
 ## 6. Security checklist
 
@@ -162,11 +174,13 @@ Restore: `gunzip -c backup.sql.gz | docker compose exec -T db psql -U claims cla
 
 | Service | Limit | Notes |
 |---|---|---|
-| worker | 2 GB | OCR, embeddings, fraud model; one process |
+| worker | 2 GB | OCR, embeddings; one process |
 | llm | 2 GB | Qwen2.5-1.5B Q4 (about 1.1 GB) + context |
 | backend | 1.5 GB | API; loads embeddings for the chatbot's policy search |
 | db | 1 GB | |
 | minio | 512 MB | |
+| fraud | 512 MB | XGBoost model |
+| payments | 256 MB | simulated gateway and its receipts |
 | redis | 192 MB | queue and LLM answer cache |
 | web | 128 MB | Caddy |
 

@@ -1,0 +1,5 @@
+{
+  "note": "From the Colab run of 18 Dec 2026 (T4 GPU), with the training files before the fraud score changed to 0 to 100. The GGUF file was made, but its test failed and it was not saved, so the notebook has to run again.",
+  "before_training": {"valid_json": "0/20", "same_problem_counts": "0/20"},
+  "after_training": {"valid_json": "20/20", "same_problem_counts": "20/20"}
+}

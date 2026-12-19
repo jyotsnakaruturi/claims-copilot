@@ -4,6 +4,8 @@ An AI-assisted **motor insurance** claims platform. Customers submit claims and 
 
 **Core principle:** AI assists, machine learning identifies patterns, business rules enforce decisions, and authorized humans own exceptional and sensitive decisions.
 
+**Insurers are separate:** one installation can serve several insurance companies. Claims, files, reports and the audit trail of one are invisible to the others; the API and PostgreSQL row-level security both enforce it.
+
 **Stack:** React · FastAPI · LangGraph · MCP · PostgreSQL + pgvector · MinIO · Redis + Celery · Tesseract · Sentence Transformers · XGBoost · Qwen2.5-1.5B (QLoRA) + llama.cpp · Docker Compose · Azure Ubuntu VM
 
 ## How a claim flows
@@ -26,18 +28,42 @@ Customer submits claim + PDFs ──> MinIO
 
 The language model never approves, rejects or pays. The customer chatbot gets data only from tools that take the customer from the login token.
 
+## What reviewers, managers and customers can do
+
+- **Evidence:** every value read from a document shows its page, the marked area and the reader's confidence. Below 90% a person checks it. A correction keeps the original value.
+- **Fraud score:** 0 to 100 for every claim with Low, Medium or High and the main reasons; 30 or more goes to review. See [docs/FRAUD_MODEL.md](docs/FRAUD_MODEL.md).
+- **Policy wording:** the clauses valid on the loss date, with document, version, page and the customer's endorsements.
+- **Managers:** assign, transfer and bulk-move claims with a reason; mark a possible duplicate as cleared, confirmed or waiting for evidence (no payment until it is cleared); reopen a disputed claim without losing the earlier decision or receipt; see overdue claims and export a CSV with masked personal data.
+- **Customers:** upload progress and file check, document requests with a due date, a tracker that ends at a rejection with the reason, and a way to dispute the decision.
+- **Payments:** after a timeout the app looks for the receipt before it tries again, so a claim is never paid twice.
+- **Jobs:** background work is retried, lost jobs are restarted, and the Jobs page shows what failed.
+
+## Services
+
+The fraud model and the (simulated) payment gateway run as two small services of their own. They use the same image as the API with a different command. Without `FRAUD_SERVICE_URL` and `PAYMENT_GATEWAY_URL` the same code runs inside the API process, which is enough on a laptop.
+
+| Service | Port | Task |
+|---|---|---|
+| `backend` | 8000 | API for the web app, sign-in, claims, reviews |
+| `worker` | - | runs the workflow (Celery) |
+| `fraud` | 8001 | `POST /score`: features in, probability and reasons out; no database access |
+| `payments` | 8002 | makes a payment once per key and finds it again; keeps its own receipts |
+
+If the fraud service is down, the claim goes to a person and is scored later. If the payment service is down, the payment waits and is completed later.
+
 ## Folder structure
 
 ```
 backend/app/        FastAPI app: routers/, agents/, workflow.py (LangGraph), mcp_server.py + tools.py (MCP),
-                    decision_engine.py, payments.py, worker.py (Celery)
+                    decision_engine.py, payments.py, worker.py (Celery), services/ (fraud, payment gateway)
 backend/tests/      pytest: unit tests and integration tests (own test database)
 frontend/           React (Vite) app for customers, approvers, managers and admins; e2e/ Playwright test
-db/                 Database schema and migrations (run automatically on first database start)
+db/                 Database schema and migrations (applied automatically when the API starts)
 data/policies/      Sample policy wordings (PDF) for the RAG search
-scripts/            Seed data, scenario runner, policy ingestion, fraud model training, password reset
+scripts/            Seed data, scenario runner, policy ingestion, fraud dataset and training, new insurer, password reset,
+                    test runner, quality measurements and evidence report
 notebooks/          QLoRA fine-tuning of the summary model (Colab)
-docs/               Azure deployment guide
+docs/               Azure deployment guide, fraud model, test evidence
 ```
 
 ## Local setup (Windows, PowerShell)
@@ -59,7 +85,7 @@ docs/               Azure deployment guide
 6. Load the policy wording and the fraud model (once):
    ```
    backend\.venv\Scripts\python.exe scripts\ingest_policies.py
-   backend\.venv\Scripts\python.exe scripts\train_fraud_model.py --no-calendar
+   backend\.venv\Scripts\python.exe scripts\train_fraud_model.py
    ```
 7. MinIO console (browse uploaded files): http://localhost:9001
 
@@ -76,15 +102,15 @@ backend\.venv\Scripts\python.exe scripts\seed_data.py --reset    # wipe and recr
 backend\.venv\Scripts\python.exe scripts\process_claims.py       # run the agents on the 8 test scenarios
 ```
 
-The seed creates 10 users (the 4 demo users + 5 customers + 1 approver, all `Demo@1234`), 10 policies, 12 past claims with PDFs, decisions and simulated payments, and the 8 test scenarios as new claims. `process_claims.py` runs the workflow on them and compares each result with the expected one (summaries use the built-in template, so it costs nothing; add `--use-llm` to use the model).
+The seed creates 10 users (the 4 demo users + 5 customers + 1 approver, all `Demo@1234`), 10 policies, 12 past claims with PDFs, decisions and simulated payments, and the 8 test scenarios as new claims. It also creates a small second insurer (`manager@northstar.example.com`, `customer@northstar.example.com`) to show that the two cannot see each other. `process_claims.py` runs the workflow on them and compares each result with the expected one (summaries use the built-in template, so it costs nothing; add `--use-llm` to use the model).
 
 | # | Scenario | Expected |
 |---|---|---|
 | 1 | ₹15,000, everything in order | auto-approved, paid ₹14,000 |
-| 2 | ₹85,000, scanned invoice (OCR) | review: amount |
+| 2 | ₹85,000, scanned invoice (OCR) | review: amount, and evidence (OCR is not sure of the vehicle number) |
 | 3 | Invoice missing | awaiting documents; upload `data/generated/documents/CLM-…-000015/to_upload/repair_invoice.pdf` and it is paid |
 | 4 | Accident after the policy ended | review: policy, coverage |
-| 5 | Invoice already used in an earlier claim | review: duplicates |
+| 5 | Invoice already used in an earlier claim | review: duplicates, fraud; payment blocked until a manager clears the match |
 | 6 | High fraud risk | escalated to a manager |
 | 7 | Fraud service down | review: availability |
 | 8 | ₹42,000 | approver approves, payment requested twice, paid once (₹40,000) |
@@ -95,11 +121,13 @@ The seed creates 10 users (the 4 demo users + 5 customers + 1 approver, all `Dem
 
 ```
 cd backend
-.venv\Scripts\python.exe -m pytest                      # unit + integration (needs docker compose up -d)
+.venv\Scripts\python.exe ..\scripts\run_tests.py         # all tests, two files at a time (needs docker compose up -d)
 .venv\Scripts\python.exe -m pytest -m "not integration" # unit tests only, no services needed
 ```
 
-Integration tests create their own `claims_test` database and `claims-test` bucket, use a fake embedding model and template summaries: your demo data is not touched and no API is called.
+Results by requirement, with accuracy, speed and payment replay: [docs/TEST_EVIDENCE.md](docs/TEST_EVIDENCE.md) (made by `scripts/make_evidence.py`).
+
+Integration tests create their own `claims_test` databases and `claims-test` buckets, use a fake embedding model and template summaries: your demo data is not touched and no API is called.
 
 End-to-end (API and frontend running, demo data seeded): `cd frontend`, `npx playwright install chromium` once (or `$env:PW_CHANNEL="msedge"` to use Edge), then `npm run test:e2e`.
 

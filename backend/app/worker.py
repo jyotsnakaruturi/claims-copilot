@@ -26,13 +26,15 @@ celery_app.conf.update(
 )
 
 
-@celery_app.task(name="process_claim", bind=True, max_retries=2, default_retry_delay=30)
-def process_claim(self, claim_id: int, force: bool = False) -> dict:
-    from .workflow import run_claim_workflow
+@celery_app.task(name="process_claim", bind=True, max_retries=None)
+def process_claim(self, claim_id: int, force: bool = False, job_id: int | None = None) -> dict:
+    """jobs.py decides how often and when to retry, and records every attempt."""
+    from .jobs import RetryLater, create_job, run_job
+    job_id = job_id or create_job(claim_id, force)
     try:
-        return run_claim_workflow(claim_id, force)
-    except Exception as e:
-        raise self.retry(exc=e)
+        return run_job(job_id)
+    except RetryLater as e:
+        raise self.retry(args=(claim_id, force, job_id), kwargs={}, countdown=e.seconds, exc=e)
 
 
 # Load the models when the worker starts, not on the first claim, and only in the process that runs claims.

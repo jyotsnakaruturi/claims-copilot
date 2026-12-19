@@ -15,13 +15,14 @@ from dataclasses import dataclass, field
 class DecisionInput:
     claimed_amount: float
     auto_approve_limit: float
-    fraud_threshold: float
+    fraud_threshold: float             # 0-100: below passes, at or above goes to review
     history_max_claims_per_year: int
     policy_check: dict | None          # from the Policy agent (None = unavailable)
     evidence: dict | None              # from the Document agent's evidence check
     duplicates: dict | None            # from the duplicate and history check
     fraud: dict | None                 # from the Fraud agent (None = unavailable)
     errors: dict = field(default_factory=dict)  # step -> error message
+    reopened: bool = False             # a reopened claim is always decided by a person
 
 
 @dataclass
@@ -58,20 +59,27 @@ def decide(d: DecisionInput) -> Decision:
         rules["duplicates"] = _rule(None, "Not checked: duplicate check unavailable")
         rules["history"] = _rule(None, "Not checked: duplicate check unavailable")
     else:
-        rules["duplicates"] = _rule(dup["is_clear"], "; ".join(m["detail"] for m in dup["matches"])
-                                    or "No matching invoice, file or claim")
-        n = dup["claims_last_12_months"]
-        rules["history"] = _rule(n < d.history_max_claims_per_year,
-                                 f"{n} claim(s) in the last 12 months (limit {d.history_max_claims_per_year - 1})")
+        rules["duplicates"] = _rule(dup["is_clear"], "; ".join(
+            m["detail"] + (f" ({m['review_status'].replace('_', ' ')})" if m.get("review_status") else "")
+            for m in dup["matches"]) or "No matching invoice, file or claim")
+        n, flagged = dup["claims_last_12_months"], dup.get("flagged_claims") or []
+        detail = f"{n} claim(s) in the last 12 months (limit {d.history_max_claims_per_year - 1}); "
+        detail += ("earlier claims with suspicious flags: "
+                   + "; ".join(f"{c['claim_number']} ({', '.join(c['flags'])})" for c in flagged)) if flagged \
+            else "no suspicious flags in earlier claims"
+        rules["history"] = _rule(n < d.history_max_claims_per_year and not flagged, detail)
     rules["fraud"] = (_rule(fr["score"] < d.fraud_threshold,
-                            f"Fraud score {fr['score']:.2f} ({fr['risk_level']}) vs threshold {d.fraud_threshold:.2f}")
+                            f"Fraud score {fr['score']:.0f} of 100 ({fr['risk_level']}); "
+                            f"{d.fraud_threshold:.0f} or above goes to review")
                       if fr else _rule(None, "Not checked: fraud service unavailable"))
 
     unavailable = [step for step, result in (("policy check", pc), ("document check", ev),
                                               ("duplicate check", dup), ("fraud score", fr)) if result is None]
-    rules["availability"] = _rule(not unavailable and not d.errors,
-                                  "All checks completed" if not unavailable and not d.errors
-                                  else "Unavailable: " + ", ".join(unavailable or list(d.errors)))
+    incomplete = [f"fraud score without the {x}" for x in (fr or {}).get("missing_inputs") or []]
+    gaps = (unavailable or list(d.errors)) + incomplete
+    rules["availability"] = _rule(not gaps, "Not complete: " + ", ".join(gaps) if gaps else "All checks completed")
+    if d.reopened:
+        rules["reopened"] = _rule(False, "Reopened claim: a person decides")
 
     failed = [name for name, r in rules.items() if r["passed"] is False]
     if all(r["passed"] is True for r in rules.values()):

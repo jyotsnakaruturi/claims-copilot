@@ -1,248 +1,182 @@
 """
-Turns a claim from our app into the same features the fraud model was trained on.
+Turns one motor claim into the numbers the fraud model uses.
 
-The model is trained on the Kaggle "Vehicle Claim Fraud Detection" dataset
-(fraud_oracle.csv). That dataset stores most values as text bands, for example
-Days_Policy_Accident = "8 to 15". This module converts our app's real values
-(dates, rupee amounts, booleans) into those exact bands, so a claim submitted
-in the app can be scored by a model trained on real data.
+The SAME function, build_features(), is used to train the model (scripts/make_fraud_dataset.py builds synthetic
+claims in the shape below and calls it) and to score a real claim (fraud/collect.py reads the claim from the
+database and calls it). Training and prediction therefore cannot drift apart.
 
-Assumptions (state these in the report):
-- Vehicle price and deductible bands in the dataset are in US dollars. We map
-  Indian insured values (IDV) and deductibles to the dataset's bands by relative
-  tier (budget, mid, premium), not by currency conversion.
-- Sex and MaritalStatus are deliberately NOT used, for fairness.
+Where the numbers come from:
+- the claim form and the policy (amount, dates, fault, police report, witness);
+- the repair invoice, the estimate and the accident report, as read by the Document agent;
+- earlier claims: how many, how many had findings (uncleared or confirmed duplicate, rejected for fraud), and invoices, files or accidents seen before.
+
+Deliberately NOT used: sex, marital status, age, name, phone, address text or pincode. They describe who the
+customer is, not what happened. A value that is not known (no invoice yet, no estimate) is None, which XGBoost
+handles as "missing"; nothing is invented.
 """
 
 from __future__ import annotations
 
+import re
 from datetime import date
 
-# Columns the model uses, in a fixed order (training and inference must match)
-FEATURES = [
-    "Days_Policy_Accident",
-    "Days_Policy_Claim",
-    "PastNumberOfClaims",
-    "AgeOfVehicle",
-    "AgeOfPolicyHolder",
-    "BasePolicy",
-    "VehicleCategory",
-    "VehiclePrice",
-    "Deductible",
-    "AccidentArea",
-    "Fault",
-    "PoliceReportFiled",
-    "WitnessPresent",
-    "AddressChange_Claim",
-    "Month",
-    "DayOfWeek",
-    "MonthClaimed",
-    "DayOfWeekClaimed",
-]
-
-# Calendar columns: may be patterns of the US dataset rather than real fraud signals.
-# Train with --no-calendar to compare a model without them.
-CALENDAR_FEATURES = ["Month", "DayOfWeek", "MonthClaimed", "DayOfWeekClaimed"]
-
-# Columns dropped on purpose, and why (printed by the training script)
-EXCLUDED = {
-    "Sex": "fairness: not used to judge fraud",
-    "MaritalStatus": "fairness: not used to judge fraud",
-    "Age": "replaced by AgeOfPolicyHolder band (Age has zeros for unknown)",
-    "PolicyNumber": "identifier, no signal",
-    "RepNumber": "identifier, no signal",
-    "Year": "record year, would not generalise",
-    "Make": "US car brands; Indian brands are not in the data",
-    "PolicyType": "duplicate of VehicleCategory + BasePolicy",
-    "WeekOfMonth": "weak calendar detail",
-    "WeekOfMonthClaimed": "weak calendar detail",
-    "DriverRating": "meaning not documented",
-    "NumberOfSuppliments": "meaning not documented",
-    "AgentType": "not collected by our app",
-    "NumberOfCars": "not collected by our app",
+# name -> (label for reviewers, direction: +1 if a higher value can only raise the risk, -1 lower, 0 free)
+FEATURE_INFO: dict[str, tuple[str, int]] = {
+    # claim form and policy
+    "days_policy_start_to_accident": ("days from policy start to accident", -1),
+    "days_accident_to_claim": ("days from accident to claim", 0),
+    "vehicle_age_years": ("vehicle age (years)", 0),
+    "claimed_amount": ("amount claimed", 0),
+    "claim_to_insured_value": ("claim as a share of the insured value", 1),
+    "just_under_auto_limit": ("amount just under the automatic approval limit", 1),
+    "own_fault": ("policyholder at fault", 0),
+    "police_report": ("police report filed", 0),
+    "witness": ("witness present", -1),
+    "rural": ("rural location", 0),
+    "night_accident": ("accident at night (10 pm to 5 am)", 1),
+    "months_since_address_change": ("months since address change", -1),
+    # history and duplicates
+    "earlier_claims": ("earlier claims", 0),
+    "claims_last_12_months": ("claims in the last 12 months", 1),
+    "earlier_flagged_claims": ("earlier claims with duplicate or fraud findings", 1),
+    "same_invoice_matches": ("invoice number already used in another claim", 1),
+    "same_file_matches": ("same file uploaded with another claim", 1),
+    "same_accident_matches": ("another claim for the same vehicle and date", 1),
+    "garage_flagged_claims": ("claims with findings at the same garage", 1),
+    # repair invoice and estimate
+    "invoice_vs_claimed_gap": ("invoice total differs from the claimed amount", 1),
+    "invoice_to_estimate": ("invoice total compared with the estimate", 1),
+    "days_accident_to_invoice": ("days from accident to invoice", 0),
+    "invoice_before_accident": ("invoice dated before the accident", 1),
+    "invoice_arithmetic_gap": ("invoice amounts do not add up", 1),
+    "largest_item_share": ("largest item as a share of the invoice", 1),
+    # agreement between documents, form and policy
+    "identity_mismatches": ("vehicle, policy or customer differs between documents", 1),
+    "statement_mismatches": ("answers where the accident report disagrees with the claim form", 1),
 }
-
-MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-
-# Our policy types -> dataset BasePolicy
-BASE_POLICY = {
-    "comprehensive": "All Perils",
-    "own_damage": "Collision",
-    "third_party": "Liability",
-}
-
-
-def days_band(days: int) -> str:
-    """Days between policy start and accident (or claim)."""
-    if days <= 0:
-        return "none"
-    if days <= 7:
-        return "1 to 7"
-    if days <= 15:
-        return "8 to 15"
-    if days <= 30:
-        return "15 to 30"
-    return "more than 30"
+FEATURES = list(FEATURE_INFO)
+MONOTONE = [direction for _, direction in FEATURE_INFO.values()]
+# Features that need something the customer uploaded
+DOCUMENT_FEATURES = ["night_accident", "statement_mismatches", "invoice_vs_claimed_gap", "invoice_to_estimate",
+                     "days_accident_to_invoice", "invoice_before_accident", "invoice_arithmetic_gap",
+                     "largest_item_share", "identity_mismatches", "same_invoice_matches", "same_file_matches",
+                     "garage_flagged_claims"]
+YES_NO = {"just_under_auto_limit", "own_fault", "police_report", "witness", "rural", "night_accident",
+          "invoice_before_accident"}
+SHARES = {"claim_to_insured_value", "invoice_vs_claimed_gap", "invoice_arithmetic_gap", "largest_item_share"}
 
 
-def past_claims_band(n: int) -> str:
-    if n <= 0:
-        return "none"
-    if n == 1:
-        return "1"
-    if n <= 4:
-        return "2 to 4"
-    return "more than 4"
+def _day(value) -> date | None:
+    if value in (None, ""):
+        return None
+    return value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
 
 
-def vehicle_age_band(years: int) -> str:
-    if years <= 1:
-        return "new"
-    if years <= 7:
-        return f"{years} years"
-    return "more than 7"
+def _number(value) -> float | None:
+    try:
+        return None if value in (None, "") else float(value)
+    except (TypeError, ValueError):
+        return None
 
 
-def holder_age_band(age: int) -> str:
-    if age <= 17:
-        return "16 to 17"
-    if age <= 20:
-        return "18 to 20"
-    if age <= 25:
-        return "21 to 25"
-    if age <= 30:
-        return "26 to 30"
-    if age <= 35:
-        return "31 to 35"
-    if age <= 40:
-        return "36 to 40"
-    if age <= 50:
-        return "41 to 50"
-    if age <= 65:
-        return "51 to 65"
-    return "over 65"
+def _same_person(a: str, b: str) -> bool:
+    """'K. Reddy' and 'Kiran Reddy' agree; 'Kiran Reddy' and 'Suresh Rao' do not."""
+    a_words, b_words = ({w for w in re.split(r"[^a-z]+", x.lower()) if len(w) > 2} for x in (a, b))
+    return not a_words or not b_words or bool(a_words & b_words)
 
 
-def vehicle_price_band(idv_inr: float) -> str:
-    """Relative price tier of the vehicle, from its insured value in rupees."""
-    lakh = idv_inr / 100_000
-    if lakh < 5:
-        return "less than 20000"
-    if lakh < 8:
-        return "20000 to 29000"
-    if lakh < 12:
-        return "30000 to 39000"
-    if lakh < 20:
-        return "40000 to 59000"
-    if lakh < 30:
-        return "60000 to 69000"
-    return "more than 69000"
+def _reg(value: str) -> str:
+    return re.sub(r"[\s-]", "", value).upper()
 
 
-def deductible_band(deductible_inr: float) -> int:
-    """Relative deductible tier (dataset values are 300, 400, 500, 700)."""
-    if deductible_inr <= 1000:
-        return 300
-    if deductible_inr <= 2000:
-        return 400
-    if deductible_inr <= 3500:
-        return 500
-    return 700
+def build_features(*, claim: dict, policy: dict, customer: dict, documents: list[dict], history: dict,
+                   duplicates: dict, auto_approve_limit: float) -> dict[str, float | None]:
+    """
+    claim:      accident_date, claim_date, claimed_amount, fault, police_report_filed, witness_present, accident_area
+    policy:     start_date, sum_insured, vehicle_year, vehicle_reg_no, policy_number
+    customer:   full_name, address_changed_at
+    documents:  [{doc_type, fields, error}] as produced by the Document agent (current versions only)
+    history:    earlier_claims, claims_last_12_months, earlier_flagged, garage_flagged
+    duplicates: same_invoice, same_file, same_accident (number of other claims)
+    """
+    accident, claimed_on = _day(claim["accident_date"]), _day(claim["claim_date"])
+    amount, insured = float(claim["claimed_amount"]), float(policy["sum_insured"])
+    readable = {d["doc_type"]: d["fields"] for d in documents if d.get("fields") and not d.get("error")}
+    invoice, estimate, report = (readable.get(t) or {} for t in ("repair_invoice", "repair_estimate", "accident_report"))
+    changed = _day(customer.get("address_changed_at"))
 
+    def flag(value, wanted=True) -> float | None:
+        return None if value is None else float(value == wanted)
 
-def address_change_band(changed_on: date | None, claim_date: date) -> str:
-    if changed_on is None:
-        return "no change"
-    months = (claim_date.year - changed_on.year) * 12 + (claim_date.month - changed_on.month)
-    if months < 6:
-        return "under 6 months"
-    if months < 24:
-        return "1 year"
-    if months < 48:
-        return "2 to 3 years"
-    if months <= 96:
-        return "4 to 8 years"
-    return "no change"
-
-
-def yes_no(value: bool | None) -> str:
-    return "Yes" if value else "No"
-
-
-def claim_to_features(
-    *,
-    policy_start: date,
-    accident_date: date,
-    claim_date: date,
-    past_claims: int,
-    vehicle_year: int,
-    holder_birth_date: date,
-    policy_type: str,
-    vehicle_category: str,
-    insured_value_inr: float,
-    deductible_inr: float,
-    accident_area: str,
-    fault: str,
-    police_report_filed: bool | None,
-    witness_present: bool | None,
-    address_changed_on: date | None,
-) -> dict:
-    """Build one row of model features from app data."""
-    holder_age = claim_date.year - holder_birth_date.year - (
-        (claim_date.month, claim_date.day) < (holder_birth_date.month, holder_birth_date.day)
-    )
-    return {
-        "Days_Policy_Accident": days_band((accident_date - policy_start).days),
-        "Days_Policy_Claim": days_band((claim_date - policy_start).days),
-        "PastNumberOfClaims": past_claims_band(past_claims),
-        "AgeOfVehicle": vehicle_age_band(accident_date.year - vehicle_year),
-        "AgeOfPolicyHolder": holder_age_band(holder_age),
-        "BasePolicy": BASE_POLICY[policy_type],
-        "VehicleCategory": vehicle_category,
-        "VehiclePrice": vehicle_price_band(insured_value_inr),
-        "Deductible": deductible_band(deductible_inr),
-        "AccidentArea": accident_area,
-        "Fault": fault,
-        "PoliceReportFiled": yes_no(police_report_filed),
-        "WitnessPresent": yes_no(witness_present),
-        "AddressChange_Claim": address_change_band(address_changed_on, claim_date),
-        "Month": MONTHS[accident_date.month - 1],
-        "DayOfWeek": DAYS[accident_date.weekday()],
-        "MonthClaimed": MONTHS[claim_date.month - 1],
-        "DayOfWeekClaimed": DAYS[claim_date.weekday()],
+    f: dict[str, float | None] = {
+        "days_policy_start_to_accident": (accident - _day(policy["start_date"])).days,
+        "days_accident_to_claim": (claimed_on - accident).days,
+        "vehicle_age_years": max(accident.year - int(policy["vehicle_year"]), 0) if policy.get("vehicle_year") else None,
+        "claimed_amount": amount,
+        "claim_to_insured_value": amount / insured if insured else None,
+        "just_under_auto_limit": float(0.9 * auto_approve_limit <= amount <= auto_approve_limit),
+        "own_fault": flag(claim.get("fault"), "Policy Holder"),
+        "police_report": flag(claim.get("police_report_filed")),
+        "witness": flag(claim.get("witness_present")),
+        "rural": flag(claim.get("accident_area"), "Rural"),
+        "months_since_address_change": max((claimed_on - changed).days, 0) / 30.4 if changed else None,
+        "earlier_claims": history["earlier_claims"],
+        "claims_last_12_months": history["claims_last_12_months"],
+        "earlier_flagged_claims": history["earlier_flagged"],
+        "garage_flagged_claims": history["garage_flagged"] if invoice else None,
+        "same_invoice_matches": duplicates["same_invoice"] if invoice.get("invoice_number") else None,
+        "same_file_matches": duplicates["same_file"],
+        "same_accident_matches": duplicates["same_accident"],
     }
 
+    # --- repair invoice and estimate ---
+    total, subtotal, gst = (_number(invoice.get(k)) for k in ("total", "subtotal", "gst"))
+    items = [x for x in (_number(i.get("amount")) for i in invoice.get("line_items") or []) if x]
+    quoted, billed_on = _number(estimate.get("total")), _day(invoice.get("invoice_date"))
+    f["invoice_vs_claimed_gap"] = abs(total - amount) / amount if total else None
+    f["invoice_to_estimate"] = total / quoted if total and quoted else None
+    f["days_accident_to_invoice"] = (billed_on - accident).days if billed_on else None
+    f["invoice_before_accident"] = float(billed_on < accident) if billed_on else None
+    f["invoice_arithmetic_gap"] = abs(subtotal + gst - total) / total if total and None not in (subtotal, gst) else None
+    f["largest_item_share"] = max(items) / sum(items) if len(items) > 1 else None
 
-# Band features whose values have a natural order (used to pick the nearest
-# known band if the training data lacks one, e.g. "1 to 7" days)
-ORDERED_FEATURES = {
-    "Days_Policy_Accident", "Days_Policy_Claim", "PastNumberOfClaims", "AgeOfVehicle",
-    "AgeOfPolicyHolder", "VehiclePrice", "Deductible", "AddressChange_Claim",
-}
+    # --- do the documents, the form and the policy agree? ---
+    checks = []
+    for fields in readable.values():
+        if fields.get("vehicle_reg_no"):
+            checks.append(_reg(fields["vehicle_reg_no"]) != _reg(policy["vehicle_reg_no"]))
+        if fields.get("policy_number"):
+            checks.append(fields["policy_number"] != policy["policy_number"])
+        if fields.get("customer_name") and customer.get("full_name"):
+            checks.append(not _same_person(fields["customer_name"], customer["full_name"]))
+    f["identity_mismatches"] = float(sum(checks)) if checks else None
 
-# Every value our mapping functions can produce, per feature (in order for ORDERED_FEATURES).
-# The training script checks these against the real dataset and warns about
-# any value the model never saw (it would be ignored at prediction time).
-APP_VALUES = {
-    "Days_Policy_Accident": ["none", "1 to 7", "8 to 15", "15 to 30", "more than 30"],
-    "Days_Policy_Claim": ["none", "1 to 7", "8 to 15", "15 to 30", "more than 30"],
-    "PastNumberOfClaims": ["none", "1", "2 to 4", "more than 4"],
-    "AgeOfVehicle": ["new"] + [f"{y} years" for y in range(2, 8)] + ["more than 7"],
-    "AgeOfPolicyHolder": ["16 to 17", "18 to 20", "21 to 25", "26 to 30", "31 to 35",
-                          "36 to 40", "41 to 50", "51 to 65", "over 65"],
-    "BasePolicy": list(BASE_POLICY.values()),
-    "VehicleCategory": ["Sedan", "Sport", "Utility"],
-    "VehiclePrice": ["less than 20000", "20000 to 29000", "30000 to 39000",
-                     "40000 to 59000", "60000 to 69000", "more than 69000"],
-    "Deductible": [300, 400, 500, 700],
-    "AccidentArea": ["Urban", "Rural"],
-    "Fault": ["Policy Holder", "Third Party"],
-    "PoliceReportFiled": ["Yes", "No"],
-    "WitnessPresent": ["Yes", "No"],
-    "AddressChange_Claim": ["no change", "under 6 months", "1 year", "2 to 3 years", "4 to 8 years"],
-    "Month": MONTHS,
-    "DayOfWeek": DAYS,
-    "MonthClaimed": MONTHS,
-    "DayOfWeekClaimed": DAYS,
-}
+    hour = re.match(r"(\d{1,2}):", str(report.get("accident_time") or ""))
+    f["night_accident"] = float(not 5 <= int(hour.group(1)) < 22) if hour else None
+    pairs = [(_day(report.get("accident_date")), accident), (report.get("fault"), claim.get("fault")),
+             (report.get("police_report_filed"), claim.get("police_report_filed")),
+             (report.get("witness_present"), claim.get("witness_present"))]
+    pairs = [(a, b) for a, b in pairs if a is not None and b is not None]
+    f["statement_mismatches"] = float(sum(a != b for a, b in pairs)) if pairs else None
+    return {name: None if f[name] is None else round(float(f[name]), 6) for name in FEATURES}
+
+
+def missing_inputs(features: dict) -> list[str]:
+    """Important information this score could not use. Not empty = the fraud check is incomplete."""
+    return [label for label, name in (("repair invoice", "invoice_vs_claimed_gap"),
+                                      ("accident report", "statement_mismatches")) if features[name] is None]
+
+
+def readable_value(name: str, value: float | None) -> str:
+    """A feature value the way a reviewer reads it."""
+    if value is None:
+        return "not known"
+    if name in YES_NO:
+        return "Yes" if value else "No"
+    if name in SHARES:
+        return f"{value:.1%}"
+    if name == "claimed_amount":
+        return f"Rs {value:,.0f}"
+    if name == "invoice_to_estimate":
+        return f"{value:.0%} of the estimate"
+    return f"{value:.0f}"

@@ -1,16 +1,27 @@
-"""Notifications, manager reports and admin pages."""
+"""
+Notifications, manager reports and admin pages.
+
+Reports and lists have no insurer filter of their own: the connection is scoped to the user's insurer (db.scope),
+so PostgreSQL returns only that insurer's rows.
+"""
 
 from __future__ import annotations
 
+import csv
+import io
+
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from .. import clock
 from ..auth import ROLES, User, current_user, require_roles
 from ..config import settings
 from ..db import get_db
-from ..events import audit
-from ..tools import clean
+from ..events import audit, clean
+from ..jobs import create_job, start_job
+from ..sla import due_at_sql
 
 router = APIRouter()
 
@@ -78,12 +89,88 @@ def report_summary(user: User = Depends(require_roles("manager", "admin")), conn
         """
         SELECT u.full_name, u.role, count(c.id) FILTER (WHERE c.status IN ('Pending review', 'Escalated')) AS open_claims,
                (SELECT count(*) FROM decisions d WHERE d.user_id = u.id
-                  AND d.outcome IN ('approved', 'rejected', 'escalated')) AS decisions
+                  AND d.outcome IN ('approved', 'rejected', 'escalated', 'upheld')) AS decisions,
+               (SELECT count(*) FROM claims c WHERE c.assigned_to = u.id AND """ + due_at_sql() + """ < now()) AS overdue
         FROM users u LEFT JOIN claims c ON c.assigned_to = u.id
         WHERE u.role IN ('approver', 'manager') AND u.is_active GROUP BY u.id ORDER BY u.role, u.full_name
         """).fetchall()
+    due = due_at_sql()
+    sla = conn.execute(
+        f"""
+        SELECT count(*) FILTER (WHERE status IN ('Pending review', 'Escalated') AND due_at < now()) AS review_overdue,
+               count(*) FILTER (WHERE status IN ('Pending review', 'Escalated') AND due_at BETWEEN now() AND now() + interval '12 hours') AS review_due_soon,
+               count(*) FILTER (WHERE status = 'Awaiting documents' AND due_at < now()) AS documents_overdue,
+               (SELECT count(*) FROM claims WHERE assigned_to IS NULL AND status IN ('Pending review', 'Escalated')) AS unassigned,
+               (SELECT count(*) FROM claim_disputes WHERE status = 'open') AS open_disputes,
+               (SELECT count(*) FROM payments WHERE status = 'initiated') AS payments_unconfirmed
+        FROM (SELECT c.status, {due} AS due_at FROM claims c) x
+        """).fetchone()
+    # How long people took: from the engine's "human review" to the first decision by a person
+    speed = conn.execute(
+        """
+        SELECT count(*) AS reviewed, round(avg(extract(epoch FROM done - sent) / 3600)::numeric, 1) AS average_hours,
+               round(100.0 * avg((done - sent <= make_interval(hours => %s))::int)::numeric, 0) AS within_sla_percent
+        FROM (SELECT d.claim_id, min(d.created_at) AS sent, (SELECT min(h.created_at) FROM decisions h WHERE h.claim_id = d.claim_id
+                  AND h.user_id IS NOT NULL AND h.created_at > min(d.created_at)) AS done
+              FROM decisions d WHERE d.outcome = 'human_review' GROUP BY d.claim_id) x WHERE done IS NOT NULL
+        """, (settings.review_sla_hours,)).fetchone()
+    overdue = conn.execute(
+        f"""
+        SELECT * FROM (SELECT c.id, c.claim_number, c.status, c.claimed_amount, c.status_since, {due} AS due_at,
+                              u.full_name AS assigned_to_name FROM claims c LEFT JOIN users u ON u.id = c.assigned_to) x
+        WHERE due_at < now() ORDER BY due_at LIMIT 20
+        """).fetchall()
     return clean({"totals": totals, "by_status": by_status, "engine": decided, "failed_rules": failed_rules,
-                  "fraud": fraud, "monthly": monthly, "reviewers": reviewers})
+                  "fraud": fraud, "monthly": monthly, "reviewers": reviewers,
+                  "sla": {**sla, **speed, "review_hours": settings.review_sla_hours, "escalated_hours": settings.escalated_sla_hours},
+                  "overdue_claims": overdue,
+                  "not_scored": totals["claims"] - sum(f["claims"] for f in fraud)})
+
+
+def mask(text: str | None, keep_start: int = 1, keep_end: int = 0) -> str:
+    """'Priya Sharma' -> 'P**** S*****'; with keep_start=2, keep_end=2: 'KA03MN6642' -> 'KA******42'."""
+    def word(w: str) -> str:
+        hidden = len(w) - keep_start - keep_end
+        return w if hidden <= 0 else w[:keep_start] + "*" * hidden + (w[-keep_end:] if keep_end else "")
+    return " ".join(word(w) for w in (text or "").split())
+
+
+def csv_cell(value) -> str:
+    """Spreadsheets run text that starts with = + - @ as a formula: a leading apostrophe prevents it."""
+    text = "" if value is None else str(value)
+    return "'" + text if isinstance(value, str) and text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+@router.get("/reports/claims.csv", tags=["reports"])
+def export_claims(status: str | None = None, overdue: bool = False, user: User = Depends(require_roles("manager", "admin")),
+                  conn: psycopg.Connection = Depends(get_db)):
+    """Claims as CSV for a spreadsheet. Names, policy numbers and registration numbers are masked; the export is audited."""
+    due = due_at_sql()
+    rows = conn.execute(
+        f"""
+        SELECT c.claim_number, c.status, u.full_name AS customer, p.policy_number, p.vehicle_reg_no, c.accident_date,
+               c.claimed_amount, (SELECT sum(amount) FROM payments WHERE claim_id = c.id AND status = 'completed') AS paid,
+               f.score, f.risk_level, r.full_name AS reviewer, c.created_at, c.status_since, {due} AS due_at,
+               coalesce({due} < now(), FALSE) AS overdue
+        FROM claims c JOIN users u ON u.id = c.customer_id JOIN policies p ON p.id = c.policy_id
+        LEFT JOIN fraud_scores f ON f.claim_id = c.id LEFT JOIN users r ON r.id = c.assigned_to
+        WHERE (%(status)s::text IS NULL OR c.status = %(status)s) AND (NOT %(overdue)s OR {due} < now())
+        ORDER BY c.id
+        """, {"status": status, "overdue": overdue}).fetchall()
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["Claim", "Status", "Customer (masked)", "Policy (masked)", "Vehicle (masked)", "Accident date", "Claimed (Rs)",
+                     "Paid (Rs)", "Fraud score (0-100)", "Fraud risk", "Reviewer", "Received", "In status since", "Due", "Overdue"])
+    when = lambda t: t.astimezone(clock.tz()).strftime("%Y-%m-%d %H:%M") if t else ""  # noqa: E731
+    for r in rows:
+        writer.writerow([csv_cell(v) for v in (
+            r["claim_number"], r["status"], mask(r["customer"]), mask(r["policy_number"], 4, 2), mask(r["vehicle_reg_no"], 2, 2),
+            r["accident_date"], r["claimed_amount"], r["paid"] or 0, None if r["score"] is None else round(r["score"], 1),
+            r["risk_level"] or "Not scored", r["reviewer"], when(r["created_at"]), when(r["status_since"]), when(r["due_at"]),
+            "Yes" if r["overdue"] else "No")])
+    audit(conn, user.email, user.id, "claims_exported", "report", None, {"rows": len(rows), "status": status, "overdue_only": overdue, "masked": True})
+    return Response("\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="claims-{clock.today().isoformat()}.csv"'})
 
 
 # --- Admin: users, settings, activity ----------------------------------------
@@ -113,14 +200,15 @@ def list_users(user: User = Depends(require_roles("admin")), conn: psycopg.Conne
 def create_user(body: UserIn, user: User = Depends(require_roles("admin")), conn: psycopg.Connection = Depends(get_db)):
     if body.role not in ROLES:
         raise HTTPException(422, f"Role must be one of {', '.join(ROLES)}")
-    if conn.execute("SELECT 1 FROM users WHERE lower(email) = lower(%s)", (body.email,)).fetchone():
-        raise HTTPException(409, "An account with this email already exists")
     limit = body.approval_limit if body.role in ("approver", "manager") else None
-    row = conn.execute(
-        "INSERT INTO users (full_name, email, phone, password_hash, role, approval_limit) "
-        "VALUES (%s, %s, %s, crypt(%s, gen_salt('bf')), %s, %s) RETURNING id",
-        (body.full_name, body.email.lower(), body.phone, body.password, body.role, limit)).fetchone()
-    audit(conn, user.email, user.id, "user_created", "user", row["id"], {"role": body.role, "approval_limit": limit})
+    try:
+        row = conn.execute(
+            "INSERT INTO users (full_name, email, phone, password_hash, role, approval_limit, tenant_id) "
+            "VALUES (%s, %s, %s, crypt(%s, gen_salt('bf')), %s, %s, %s) RETURNING id",
+            (body.full_name, body.email.lower(), body.phone, body.password, body.role, limit, user.tenant_id)).fetchone()
+    except psycopg.errors.UniqueViolation as e:
+        raise HTTPException(409, "An account with this email already exists") from e
+    audit(conn, user.email, user.id, "user_created", "user", row["id"], after={"role": body.role, "approval_limit": limit})
     return {"id": row["id"]}
 
 
@@ -137,8 +225,7 @@ def update_user(user_id: int, body: UserPatch, user: User = Depends(require_role
         raise HTTPException(422, f"Role must be one of {', '.join(ROLES)}")
     for column, value in changes.items():
         conn.execute(f"UPDATE users SET {column} = %s WHERE id = %s", (value, user_id))  # column names are fixed above
-    audit(conn, user.email, user.id, "user_updated", "user", user_id,
-          {"before": {k: clean(target[k]) for k in changes}, "after": changes})
+    audit(conn, user.email, user.id, "user_updated", "user", user_id, before={k: target[k] for k in changes}, after=changes)
     return {"saved": True}
 
 
@@ -147,9 +234,17 @@ def view_settings(user: User = Depends(require_roles("admin", "manager"))):
     """Business rules in force (set in .env on the server; changing them needs a restart)."""
     return {
         "AUTO_APPROVE_LIMIT": settings.auto_approve_limit,
-        "FRAUD_RISK_THRESHOLD": settings.fraud_risk_threshold,
+        "FRAUD_REVIEW_SCORE": settings.fraud_review_score,
+        "FRAUD_HIGH_SCORE": settings.fraud_high_score,
+        "MIN_FIELD_CONFIDENCE": settings.min_field_confidence,
         "HISTORY_MAX_CLAIMS_PER_YEAR": settings.history_max_claims_per_year,
+        "REVIEW_SLA_HOURS": settings.review_sla_hours,
+        "ESCALATED_SLA_HOURS": settings.escalated_sla_hours,
+        "DOCUMENT_DUE_DAYS": settings.document_due_days,
         "FRAUD_SERVICE_ENABLED": settings.fraud_service_enabled,
+        "FRAUD_SERVICE": settings.fraud_service_url or "inside the API",
+        "PAYMENT_GATEWAY": settings.payment_gateway_url or "inside the API",
+        "JOB_MAX_ATTEMPTS": settings.job_max_attempts,
         "WORKFLOW_MODE": settings.workflow_mode,
         "SUMMARY_PROVIDERS": settings.summary_providers,
         "CHAT_PROVIDERS": settings.chat_providers,
@@ -158,10 +253,45 @@ def view_settings(user: User = Depends(require_roles("admin", "manager"))):
 
 
 @router.get("/admin/audit", tags=["admin"])
-def audit_log(limit: int = 200, action: str | None = None, user: User = Depends(require_roles("admin", "manager")),
-              conn: psycopg.Connection = Depends(get_db)):
+def audit_log(limit: int = 200, action: str | None = None, claim: str | None = None,
+              user: User = Depends(require_roles("admin", "manager")), conn: psycopg.Connection = Depends(get_db)):
+    """Who changed what, when and why, with the policy and model versions behind a decision."""
     rows = conn.execute(
-        "SELECT id, actor, action, entity_type, entity_id, details, created_at FROM audit_logs "
-        "WHERE (%(a)s::text IS NULL OR action = %(a)s) ORDER BY created_at DESC, id DESC LIMIT %(n)s",
-        {"a": action, "n": min(max(limit, 1), 1000)}).fetchall()
+        "SELECT a.id, a.actor, a.actor_role, a.action, a.entity_type, a.entity_id, a.details, a.before, a.after, a.reason, "
+        "a.versions, a.created_at, c.claim_number FROM audit_logs a LEFT JOIN claims c ON c.id = CASE WHEN a.entity_type = 'claim' "
+        "THEN a.entity_id ELSE (a.details->>'claim_id')::int END "
+        "WHERE (%(a)s::text IS NULL OR a.action = %(a)s) AND (%(c)s::text IS NULL OR c.claim_number ILIKE '%%' || %(c)s || '%%') "
+        "ORDER BY a.created_at DESC, a.id DESC LIMIT %(n)s",
+        {"a": action, "c": claim or None, "n": min(max(limit, 1), 1000)}).fetchall()
     return clean(rows)
+
+
+@router.get("/admin/jobs", tags=["admin"])
+def background_jobs(status: str | None = None, user: User = Depends(require_roles("admin", "manager")),
+                    conn: psycopg.Connection = Depends(get_db)):
+    """Every run of the automatic checks: waiting, running, retrying, failed or done, with the last error."""
+    counts = {r["status"]: r["n"] for r in conn.execute(
+        "SELECT status, count(*) AS n FROM jobs WHERE queued_at > now() - interval '30 days' GROUP BY status").fetchall()}
+    rows = conn.execute(
+        "SELECT j.id, j.claim_id, c.claim_number, c.status AS claim_status, j.status, j.attempts, j.max_attempts, j.last_error, j.steps, "
+        "j.queued_at, j.started_at, j.finished_at, j.next_retry_at, extract(epoch FROM j.finished_at - j.started_at) AS seconds "
+        "FROM jobs j JOIN claims c ON c.id = j.claim_id WHERE (%(s)s::text IS NULL OR j.status = %(s)s) ORDER BY j.id DESC LIMIT 200",
+        {"s": status}).fetchall()
+    return clean({"counts": counts, "jobs": rows})
+
+
+@router.post("/admin/jobs/{job_id}/retry", tags=["admin"])
+def retry_job(job_id: int, background: BackgroundTasks, user: User = Depends(require_roles("admin", "manager")),
+              conn: psycopg.Connection = Depends(get_db)):
+    job = conn.execute("SELECT j.*, c.status AS claim_status FROM jobs j JOIN claims c ON c.id = j.claim_id WHERE j.id = %s",
+                       (job_id,)).fetchone()
+    if not job:
+        raise HTTPException(404, "Job not found")
+    if job["status"] != "failed":
+        raise HTTPException(409, f"This job is '{job['status']}'; only a failed job can be started again")
+    if job["claim_status"] not in ("Submitted", "Processing", "Awaiting documents", "Pending review", "Escalated"):
+        raise HTTPException(409, f"The claim is already '{job['claim_status']}'")
+    new_id = create_job(job["claim_id"], force=True, conn=conn)
+    audit(conn, user.email, user.id, "job_retried", "claim", job["claim_id"], {"job_id": job_id, "new_job_id": new_id})
+    conn.commit()
+    return {"job_id": new_id, "mode": start_job(new_id, job["claim_id"], background)}

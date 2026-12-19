@@ -1,0 +1,138 @@
+{
+  "measured_on": "2026-12-19",
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "questions": 14,
+  "first_place": 10,
+  "in_first_4": 13,
+  "only_valid_documents": 14,
+  "details": [
+    {
+      "question": "Are the tyres paid for if only the tyre is damaged?",
+      "policy": "comprehensive",
+      "loss_date": "2026-06-01",
+      "endorsements": [],
+      "expected": "1.8 v2.0",
+      "found_at": 1,
+      "only_valid_documents": true
+    },
+    {
+      "question": "Are the tyres paid for if only the tyre is damaged?",
+      "policy": "comprehensive",
+      "loss_date": "2025-06-01",
+      "endorsements": [],
+      "expected": "1.8 v1.0",
+      "found_at": 1,
+      "only_valid_documents": true
+    },
+    {
+      "question": "Water got into the engine after I drove through a flooded road",
+      "policy": "comprehensive",
+      "loss_date": "2026-06-01",
+      "endorsements": [],
+      "expected": "1.7 v2.0",
+      "found_at": 1,
+      "only_valid_documents": true
+    },
+    {
+      "question": "Water got into the engine after I drove through a flooded road",
+      "policy": "comprehensive",
+      "loss_date": "2025-06-01",
+      "endorsements": [],
+      "expected": "1.7 v1.0",
+      "found_at": 1,
+      "only_valid_documents": true
+    },
+    {
+      "question": "Water got into the engine after I drove through a flooded road",
+      "policy": "comprehensive",
+      "loss_date": "2026-06-01",
+      "endorsements": [
+        "ENG-PROTECT"
+      ],
+      "expected": "E.1 v1.0",
+      "found_at": 2,
+      "only_valid_documents": true
+    },
+    {
+      "question": "How much is deducted for depreciation of plastic and rubber parts?",
+      "policy": "comprehensive",
+      "loss_date": "2026-06-01",
+      "endorsements": [],
+      "expected": "1.3 v2.0",
+      "found_at": 1,
+      "only_valid_documents": true
+    },
+    {
+      "question": "The driver had been drinking alcohol",
+      "policy": "comprehensive",
+      "loss_date": "2026-06-01",
+      "endorsements": [],
+      "expected": "1.9 v2.0",
+      "found_at": 1,
+      "only_valid_documents": true
+    },
+    {
+      "question": "The driver had no valid driving licence",
+      "policy": "own_damage",
+      "loss_date": "2026-06-01",
+      "endorsements": [],
+      "expected": "1.10 v1.0",
+      "found_at": 1,
+      "only_valid_documents": true
+    },
+    {
+      "question": "What is the compulsory deductible?",
+      "policy": "own_damage",
+      "loss_date": "2026-06-01",
+      "endorsements": [],
+      "expected": "1.4 v1.0",
+      "found_at": 1,
+      "only_valid_documents": true
+    },
+    {
+      "question": "Clutch failed because of wear and tear",
+      "policy": "comprehensive",
+      "loss_date": "2026-06-01",
+      "endorsements": [],
+      "expected": "1.6 v2.0",
+      "found_at": 1,
+      "only_valid_documents": true
+    },
+    {
+      "question": "What is the most you will pay for one claim?",
+      "policy": "comprehensive",
+      "loss_date": "2026-06-01",
+      "endorsements": [],
+      "expected": "1.5 v2.0",
+      "found_at": null,
+      "only_valid_documents": true
+    },
+    {
+      "question": "I damaged somebody else's wall, is that covered?",
+      "policy": "comprehensive",
+      "loss_date": "2026-06-01",
+      "endorsements": [],
+      "expected": "2.2 v2.0",
+      "found_at": 1,
+      "only_valid_documents": true
+    },
+    {
+      "question": "Another person was injured in the accident",
+      "policy": "third_party",
+      "loss_date": "2026-06-01",
+      "endorsements": [],
+      "expected": "2.1 v1.0",
+      "found_at": 2,
+      "only_valid_documents": true
+    },
+    {
+      "question": "Is damage to my own car covered?",
+      "policy": "third_party",
+      "loss_date": "2026-06-01",
+      "endorsements": [],
+      "expected": "2.3 v1.0",
+      "found_at": 2,
+      "only_valid_documents": true
+    }
+  ]
+}

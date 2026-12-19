@@ -1,0 +1,80 @@
+{
+  "measured_on": "2026-12-19",
+  "documents_per_kind": 16,
+  "flag_below": 0.9,
+  "kinds": {
+    "digital PDF": {
+      "values": 208,
+      "correct": 208,
+      "wrong": 0,
+      "not_found": 0,
+      "flagged_below_limit": 0,
+      "wrong_and_flagged": 0,
+      "wrong_not_flagged": [],
+      "correct_by_field": {
+        "invoice_number": "16/16",
+        "invoice_date": "16/16",
+        "vehicle_reg_no": "32/32",
+        "policy_number": "32/32",
+        "subtotal": "16/16",
+        "gst": "16/16",
+        "total": "16/16",
+        "accident_date": "16/16",
+        "fault": "16/16",
+        "police_report_filed": "16/16",
+        "witness_present": "16/16"
+      }
+    },
+    "scan": {
+      "values": 208,
+      "correct": 207,
+      "wrong": 1,
+      "not_found": 0,
+      "flagged_below_limit": 9,
+      "wrong_and_flagged": 1,
+      "wrong_not_flagged": [],
+      "correct_by_field": {
+        "invoice_number": "16/16",
+        "invoice_date": "16/16",
+        "vehicle_reg_no": "32/32",
+        "policy_number": "32/32",
+        "subtotal": "16/16",
+        "gst": "15/16",
+        "total": "16/16",
+        "accident_date": "16/16",
+        "fault": "16/16",
+        "police_report_filed": "16/16",
+        "witness_present": "16/16"
+      }
+    },
+    "poor scan": {
+      "values": 208,
+      "correct": 172,
+      "wrong": 14,
+      "not_found": 22,
+      "flagged_below_limit": 91,
+      "wrong_and_flagged": 13,
+      "wrong_not_flagged": [
+        {
+          "field": "total",
+          "expected": 70300.0,
+          "read": 70300.9,
+          "confidence": 0.92
+        }
+      ],
+      "correct_by_field": {
+        "invoice_number": "13/16",
+        "invoice_date": "15/16",
+        "vehicle_reg_no": "19/32",
+        "policy_number": "27/32",
+        "subtotal": "15/16",
+        "gst": "11/16",
+        "total": "13/16",
+        "accident_date": "13/16",
+        "fault": "15/16",
+        "police_report_filed": "16/16",
+        "witness_present": "15/16"
+      }
+    }
+  }
+}

@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { api } from '../api'
 import { useAuth } from '../auth'
 import { ErrorBox, Field } from '../components'
 import { ROLE_HOME } from '../format'
@@ -15,10 +16,15 @@ export default function Login() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const [mode, setMode] = useState('login')
-  const [form, setForm] = useState({ email: '', password: '', full_name: '', phone: '', date_of_birth: '' })
+  const [form, setForm] = useState({ email: '', password: '', full_name: '', phone: '', date_of_birth: '', insurer: '' })
+  const [insurers, setInsurers] = useState([])
   const [error, setError] = useState(params.get('expired') ? 'Your session has ended. Please log in again.' : '')
   const [busy, setBusy] = useState(false)
   const set = k => e => setForm({ ...form, [k]: e.target.value })
+
+  useEffect(() => {
+    if (mode === 'register') api('/auth/insurers').then(setInsurers).catch(err => setError(err.message))
+  }, [mode])
 
   async function submit(e) {
     e.preventDefault()
@@ -28,7 +34,7 @@ export default function Login() {
       const user = mode === 'login'
         ? await login(form.email.trim(), form.password)
         : await register({ full_name: form.full_name, email: form.email.trim(), password: form.password,
-                           phone: form.phone || null, date_of_birth: form.date_of_birth || null })
+                           phone: form.phone || null, date_of_birth: form.date_of_birth || null, insurer: form.insurer || null })
       navigate(ROLE_HOME[user.role], { replace: true })
     } catch (err) {
       setError(err.message)
@@ -49,6 +55,14 @@ export default function Login() {
         <form onSubmit={submit} className="stack">
           {mode === 'register' && (
             <Field label="Full name"><input required minLength={2} value={form.full_name} onChange={set('full_name')} autoComplete="name" /></Field>
+          )}
+          {mode === 'register' && insurers.length > 1 && (
+            <Field label="Your insurance company">
+              <select required value={form.insurer} onChange={set('insurer')}>
+                <option value="">Choose your insurer</option>
+                {insurers.map(i => <option key={i.code} value={i.code}>{i.name}</option>)}
+              </select>
+            </Field>
           )}
           <Field label="Email"><input type="email" required value={form.email} onChange={set('email')} autoComplete="email" /></Field>
           <Field label="Password" hint={mode === 'register' ? 'At least 8 characters' : null}>

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api } from '../../api'
-import { Card, Empty, ErrorBox, Field, Loading, useApi } from '../../components'
+import { upload } from '../../api'
+import { Card, Empty, ErrorBox, Field, Loading, UploadProgress, useApi } from '../../components'
 import { DOC_LABELS, today } from '../../format'
 
 const MAX_BYTES = 10 * 1024 * 1024
@@ -19,6 +19,9 @@ function checkFile(f) {
   return null
 }
 
+// One key per opened form: sending the same form twice (double click, lost connection) gives one claim
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+
 export default function NewClaim() {
   const navigate = useNavigate()
   const policies = useApi('/policies')
@@ -28,7 +31,9 @@ export default function NewClaim() {
   })
   const [files, setFiles] = useState({})
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [percent, setPercent] = useState(null) // null = not sending
+  const [submissionKey] = useState(newKey)
+  const busy = percent !== null
   const set = k => e => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
 
   const active = (policies.data || []).filter(p => p.status === 'active')
@@ -43,17 +48,19 @@ export default function NewClaim() {
 
   async function submit(e) {
     e.preventDefault()
-    setBusy(true)
+    if (busy) return
+    setPercent(0)
     setError('')
     const body = new FormData()
+    body.append('submission_key', submissionKey)
     Object.entries(form).forEach(([k, v]) => body.append(k, typeof v === 'boolean' ? String(v) : v))
     Object.entries(files).forEach(([slot, list]) => list.forEach(f => { body.append('files', f); body.append('doc_types', slot) }))
     try {
-      const claim = await api('/claims', { method: 'POST', form: body })
-      navigate(`/claims/${claim.id}`, { replace: true })
+      const claim = await upload('/claims', body, setPercent)
+      navigate(`/claims/${claim.id}`, { replace: true, state: { alreadySubmitted: claim.already_submitted } })
     } catch (err) {
       setError(err.message)
-      setBusy(false)
+      setPercent(null)
     }
   }
 
@@ -111,6 +118,7 @@ export default function NewClaim() {
         </Card>
 
         <div className="alert alert-info">Payments go to the bank account registered with your policy. We never ask for bank, card or UPI details in this app.</div>
+        <UploadProgress percent={percent} />
         <ErrorBox error={error} />
         <div className="row-end">
           <Link to="/claims" className="btn btn-ghost">Cancel</Link>

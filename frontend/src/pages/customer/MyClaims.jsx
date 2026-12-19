@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { Card, Empty, ErrorBox, Loading, StatusBadge, useApi } from '../../components'
-import { date, inr } from '../../format'
+import { date, dueText, inr } from '../../format'
 
 export default function MyClaims() {
   const claims = useApi('/claims', { poll: 10000 })
@@ -33,7 +33,7 @@ export default function MyClaims() {
                     <td>{c.vehicle_reg_no}</td>
                     <td>{date(c.accident_date)}</td>
                     <td className="num">{inr(c.claimed_amount)}</td>
-                    <td><StatusBadge status={c.status} /></td>
+                    <td><StatusBadge status={c.status} />{c.due_at && <div className="small warn-text">{dueText(c.due_at)}</div>}</td>
                     <td className="num">{c.paid_amount ? inr(c.paid_amount) : '—'}</td>
                   </tr>
                 ))}

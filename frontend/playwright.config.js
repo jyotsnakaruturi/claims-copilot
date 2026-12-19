@@ -8,7 +8,7 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 30_000 },
   workers: 1,
-  reporter: [['list']],
+  reporter: [['list'], ['junit', { outputFile: '../data/generated/test_results/e2e.xml' }]],  // scripts/make_evidence.py reads the file
   use: {
     baseURL: process.env.E2E_BASE_URL || 'http://localhost:5173',
     channel: process.env.PW_CHANNEL || undefined,

@@ -1,7 +1,7 @@
 r"""
 LangGraph workflow: runs the agents in order for one claim.
 
-    start -> document --(documents missing)--> request_documents -> END
+    start -> document --(documents missing)--> request_documents (+ first fraud score) -> END
                       \--> policy ---\
                       \--> duplicates -> fraud -> summary -> decide --(auto-approved)--> pay -> END
                                                                      \--(human review)--> END
@@ -93,9 +93,15 @@ def after_documents(state: ClaimState):
 
 
 async def request_documents(state: ClaimState, config) -> dict:
-    result = await _tools(config).call("claims_request_documents", claim_id=state["claim_id"],
-                                       missing_documents=state["evidence"]["missing_documents"])
-    return {"decision": {"outcome": "more_info_requested", **result}, "steps": ["request_documents"]}
+    tools = _tools(config)
+    result = await tools.call("claims_request_documents", claim_id=state["claim_id"],
+                              missing_documents=state["evidence"]["missing_documents"])
+    try:  # a first score from what is known now; it is calculated again when the documents arrive
+        fraud = await tools.call("fraud_score", claim_id=state["claim_id"])
+    except Exception as e:
+        return {"decision": {"outcome": "more_info_requested", **result}, "errors": {"fraud": str(e)},
+                "steps": ["request_documents"]}
+    return {"decision": {"outcome": "more_info_requested", **result}, "fraud": fraud, "steps": ["request_documents"]}
 
 
 async def check_policy(state: ClaimState, config) -> dict:
@@ -137,10 +143,11 @@ async def make_decision(state: ClaimState, config) -> dict:
     d = decide(DecisionInput(
         claimed_amount=float(state["claim"]["claimed_amount"]),
         auto_approve_limit=settings.auto_approve_limit,
-        fraud_threshold=settings.fraud_risk_threshold,
+        fraud_threshold=settings.fraud_review_score,
         history_max_claims_per_year=settings.history_max_claims_per_year,
         policy_check=state.get("policy_check"), evidence=state.get("evidence"),
-        duplicates=state.get("duplicates"), fraud=state.get("fraud"), errors=state.get("errors") or {}))
+        duplicates=state.get("duplicates"), fraud=state.get("fraud"), errors=state.get("errors") or {},
+        reopened=bool(state["claim"].get("reopen_count"))))
     recorded = await _tools(config).call("claims_record_decision", claim_id=state["claim_id"], outcome=d.outcome,
                                          rule_checks=d.rule_checks, reason=d.reason)
     return {"decision": {"outcome": d.outcome, "failed_rules": d.failed_rules, "reason": d.reason, **recorded},
@@ -203,24 +210,9 @@ async def run_async(claim_id: int, force: bool = False) -> dict:
 
 
 def run_claim_workflow(claim_id: int, force: bool = False) -> dict:
-    """Synchronous entry point (Celery task, FastAPI background task, tests)."""
-    try:
-        state = asyncio.run(run_async(claim_id, force))
-    except Exception:
-        log.exception("Workflow crashed for claim %s", claim_id)
-        _mark_failed(claim_id)
-        raise
+    """Synchronous entry point (jobs.py, scripts, tests). A crash is raised to the caller: jobs.py retries it and
+    hands the claim to a person after the last attempt, so a claim never stays stuck in Processing."""
+    state = asyncio.run(run_async(claim_id, force))
     log.info("Claim %s workflow: %s", claim_id, " > ".join(state.get("steps", [])))
     return {"claim_id": claim_id, "steps": state.get("steps", []), "decision": state.get("decision"),
             "errors": state.get("errors", {}), "skipped": state.get("skip")}
-
-
-def _mark_failed(claim_id: int) -> None:
-    """A crash must never leave a claim stuck in Processing: hand it to a person."""
-    from .db import connect
-    from .events import audit, set_status
-    with connect() as conn:
-        row = conn.execute("SELECT status FROM claims WHERE id = %s", (claim_id,)).fetchone()
-        if row and row["status"] == "Processing":
-            set_status(conn, claim_id, "Pending review")
-            audit(conn, "workflow", None, "workflow_failed", "claim", claim_id, {"note": "sent to review"})

@@ -1,0 +1,33 @@
+{
+  "package_policy_2025.pdf": {
+    "title": "Private Car Package Policy",
+    "policy_type": "comprehensive",
+    "version": "1.0",
+    "effective_from": null,
+    "effective_to": "2025-12-31"
+  },
+  "package_policy.pdf": {
+    "title": "Private Car Package Policy",
+    "policy_type": "comprehensive",
+    "version": "2.0",
+    "effective_from": "2026-01-01",
+    "effective_to": null
+  },
+  "standalone_own_damage_policy.pdf": {
+    "title": "Private Car Standalone Own Damage Policy",
+    "policy_type": "own_damage",
+    "version": "1.0"
+  },
+  "liability_only_policy.pdf": {
+    "title": "Private Car Liability Only Policy",
+    "policy_type": "third_party",
+    "version": "1.0"
+  },
+  "engine_protection_endorsement.pdf": {
+    "title": "Endorsement: Engine Protection",
+    "policy_type": "all",
+    "version": "1.0",
+    "kind": "endorsement",
+    "endorsement_code": "ENG-PROTECT"
+  }
+}

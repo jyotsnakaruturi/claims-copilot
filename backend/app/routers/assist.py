@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials
@@ -14,6 +16,8 @@ router = APIRouter(tags=["assistant"])
 class QuestionIn(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
     policy_type: str = Field(default="comprehensive", pattern="^(comprehensive|own_damage|third_party)$")
+    on_date: date | None = None   # the loss date: the wording valid on that day is searched (default: today)
+    claim_id: int | None = None   # or a claim: its policy type, loss date and endorsements are used
 
 
 class ChatIn(BaseModel):
@@ -24,7 +28,11 @@ class ChatIn(BaseModel):
 @router.post("/policy/ask")
 async def ask_policy(body: QuestionIn, creds: HTTPAuthorizationCredentials = Depends(bearer),
                      user: User = Depends(require_roles("customer", *REVIEWERS))):
-    return await run_in_threadpool(support.answer_policy_question, creds.credentials, body.question, body.policy_type)
+    try:
+        return await run_in_threadpool(support.answer_policy_question, creds.credentials, body.question, body.policy_type,
+                                       body.on_date and body.on_date.isoformat(), body.claim_id)
+    except (ValueError, PermissionError) as e:
+        raise HTTPException(404, "Claim not found") from e
 
 
 @router.post("/chat")

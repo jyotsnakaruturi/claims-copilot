@@ -8,6 +8,7 @@ Fills the app database with a small amount of realistic, fake data:
     extracted fields, decisions and a simulated payment
   - the 8 test scenarios from the design as new "Submitted" claims, with their
     documents in MinIO and a known expected result
+  - a second insurer with its own manager, customer, policy and claim, to show that insurers never see each other's data
 
 It costs nothing to run: no LLM or API calls, everything stays on your laptop.
 
@@ -18,7 +19,7 @@ Run from the project folder (PowerShell), with `docker compose up -d` running:
 Writes:
     PostgreSQL   users, policies, claims, claim_documents, extracted_fields, decisions,
                  payments, notifications, audit_logs
-    MinIO        claims/<claim number>/<document>.pdf
+    MinIO        tenants/<insurer>/claims/<claim number>/<document>.pdf
     data/generated/scenarios.json     expected result of each scenario (tests and demo)
     data/generated/documents/...      local copies of every PDF (to open or test OCR on)
 
@@ -52,6 +53,12 @@ from PIL import Image, ImageDraw, ImageFont
 from psycopg.types.json import Jsonb
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "backend"))
+
+from app import migrate  # noqa: E402
+from app.agents import document  # noqa: E402
+from app.file_checks import check_file  # noqa: E402
+
 GENERATED_DIR = PROJECT_ROOT / "data" / "generated"
 IST = timezone(timedelta(hours=5, minutes=30))
 SEED = 42
@@ -97,6 +104,21 @@ STAFF = [
     {"name": "Karthik Menon", "email": "karthik.menon@example.com", "phone": "+91 90000 00010",
      "role": "approver", "approval_limit": 100000},
 ]
+
+# Add-on covers bought on a policy (the Policy agent uses them only for losses from that date on)
+ENDORSEMENTS = [{"policy": "demo_venue", "code": "ENG-PROTECT", "start_days_ago": 100}]
+
+# A second insurer in the same system. Its people must never see the first insurer's claims, and the other way round.
+SECOND_INSURER = {
+    "code": "northstar", "name": "Northstar Motor Insurance (demo)",
+    "manager": {"name": "Nisha Varma", "email": "manager@northstar.example.com", "phone": "+91 90000 00020", "approval_limit": 500000},
+    "customer": {"key": "north", "name": "Vikram Das", "email": "customer@northstar.example.com", "phone": "+91 90000 00021",
+                 "dob": date(1984, 4, 9), "address_changed_days_ago": None, "city": "Hyderabad"},
+    "policy": {"key": "north_i20", "owner": "north", "type": "comprehensive", "reg": "TS10GH4412", "make": "Hyundai",
+               "model": "i20 Asta", "year": 2022, "category": "Sedan", "start_days_ago": 220, "idv": 640000, "deductible": 1000},
+    "claim": {"policy": "north_i20", "accident_days_ago": 90, "damage": "tail_lamp", "amount": 9400, "outcome": "auto",
+              "fault": "Third Party", "police": False, "witness": True},
+}
 
 # Fictional garages, one per city
 GARAGES = {
@@ -266,9 +288,10 @@ SCENARIOS = [
      "policy": "priya_verna", "accident_days_ago": 9, "damage": "side_impact", "amount": 85000,
      "location": "Outer Ring Road, Marathahalli, Bengaluru", "area": "Urban",
      "fault": "Third Party", "police": True, "witness": True, "scanned_invoice": True,
-     "expected": {"decision": "human_review", "failing_rules": ["amount"], "status_after_workflow": "Pending review",
+     "expected": {"decision": "human_review", "failing_rules": ["amount", "evidence"], "status_after_workflow": "Pending review",
                   "notes": "Above the auto-approve limit; within the approver's Rs 1,00,000 limit. "
-                           "The invoice is a scanned image with no text layer, so it tests the Tesseract OCR path."}},
+                           "The invoice is a scanned image with no text layer, so it tests the Tesseract OCR path. "
+                           "Tesseract is less than 90% sure of the vehicle number, so a person checks it."}},
     {"id": 3, "title": "Repair invoice missing",
      "policy": "demo_swift", "accident_days_ago": 3, "damage": "windshield", "amount": 11800,
      "location": "Outer Ring Road near Shamshabad, Hyderabad", "area": "Urban",
@@ -288,8 +311,8 @@ SCENARIOS = [
      "location": "Anna Salai, Chennai", "area": "Urban",
      "fault": "Third Party", "police": False, "witness": True, "reuse_invoice": "anjali_bumper",
      "description": "A car reversing out of a parking spot hit the front; front bumper and right headlamp damaged.",
-     "expected": {"decision": "human_review", "failing_rules": ["duplicates"], "status_after_workflow": "Pending review",
-                  "notes": "Same garage, vehicle, invoice number and amount as a claim paid about two months ago; "
+     "expected": {"decision": "human_review", "failing_rules": ["duplicates", "fraud"], "status_after_workflow": "Escalated",
+                  "notes": "A manager must investigate the match before anything can be paid. Same garage, vehicle, invoice number and amount as a claim paid about two months ago; "
                            "only the invoice date was changed, so the file hash differs and only the invoice number matches."}},
     {"id": 6, "title": "Claim 5 days after policy start, amount just under the limit",
      "policy": "arjun_sonet", "accident_days_ago": 1, "damage": "tree_front", "amount": 19500,
@@ -313,7 +336,7 @@ SCENARIOS = [
      "location": "Gachibowli flyover, Hyderabad", "area": "Urban",
      "fault": "Third Party", "police": True, "witness": True,
      "expected": {"decision": "human_review", "failing_rules": ["amount"], "status_after_workflow": "Pending review",
-                  "then": "approver@example.com approves Rs 42,000, then the payment is requested twice",
+                  "then": "the approver it is assigned to approves Rs 42,000, then the payment is requested twice",
                   "payments_recorded": 1, "final_status": "Paid"}},
 ]
 
@@ -587,6 +610,7 @@ class Seeder:
         self.claims: list[dict] = []             # every claim created, in order
         self.counts = {"documents": 0, "payments": 0}
         self.scenario_results: list[dict] = []
+        self.tenant = "demo"                     # insurer the rows are created for (migration 003 creates it)
 
     # --- generic -----------------------------------------------------------
 
@@ -614,31 +638,45 @@ class Seeder:
         if missing:
             sys.exit(f"Demo users missing: {sorted(missing)}. Recreate the database: docker compose down -v, then up -d.")
 
-        for c in CUSTOMERS:
+        self.add_customers(CUSTOMERS, POLICIES)
+        self.add_staff(STAFF)
+
+    def tenant_id(self) -> int:
+        return self.conn.execute("SELECT id FROM tenants WHERE code = %s", (self.tenant,)).fetchone()[0]
+
+    def add_customers(self, customers: list[dict], policies: list[dict]):
+        for c in customers:
             changed = self.today - timedelta(days=c["address_changed_days_ago"]) if c["address_changed_days_ago"] else None
             if c["email"] in self.users:  # the demo customer: fill in the profile, keep the password
                 self.conn.execute(
                     "UPDATE users SET phone = %s, date_of_birth = %s, address_changed_at = %s WHERE email = %s",
                     (c["phone"], c["dob"], changed, c["email"]))
                 continue
-            first_start = max(p["start_days_ago"] for p in POLICIES if p["owner"] == c["key"])
+            first_start = max(p["start_days_ago"] for p in policies if p["owner"] == c["key"])
             created = at(self.today - timedelta(days=first_start + 3), 11)
             self.users[c["email"]] = self.conn.execute(
-                "INSERT INTO users (full_name, email, phone, password_hash, role, date_of_birth, address_changed_at, created_at) "
-                "VALUES (%s, %s, %s, crypt(%s, gen_salt('bf')), 'customer', %s, %s, %s) RETURNING id",
-                (c["name"], c["email"], c["phone"], PASSWORD, c["dob"], changed, created)).fetchone()[0]
+                "INSERT INTO users (full_name, email, phone, password_hash, role, date_of_birth, address_changed_at, created_at, tenant_id) "
+                "VALUES (%s, %s, %s, crypt(%s, gen_salt('bf')), 'customer', %s, %s, %s, %s) RETURNING id",
+                (c["name"], c["email"], c["phone"], PASSWORD, c["dob"], changed, created, self.tenant_id())).fetchone()[0]
 
-        for s in STAFF:
+    def add_staff(self, staff: list[dict]):
+        for s in staff:
             self.users[s["email"]] = self.conn.execute(
-                "INSERT INTO users (full_name, email, phone, password_hash, role, approval_limit, created_at) "
-                "VALUES (%s, %s, %s, crypt(%s, gen_salt('bf')), %s, %s, %s) RETURNING id",
+                "INSERT INTO users (full_name, email, phone, password_hash, role, approval_limit, created_at, tenant_id) "
+                "VALUES (%s, %s, %s, crypt(%s, gen_salt('bf')), %s, %s, %s, %s) RETURNING id",
                 (s["name"], s["email"], s["phone"], PASSWORD, s["role"], s["approval_limit"],
-                 at(self.today - timedelta(days=600), 10))).fetchone()[0]
+                 at(self.today - timedelta(days=600), 10), self.tenant_id())).fetchone()[0]
 
     # --- policies ----------------------------------------------------------
 
     def seed_policies(self):
-        for p in POLICIES:
+        self.add_policies(POLICIES)
+        for e in ENDORSEMENTS:
+            self.conn.execute("INSERT INTO policy_endorsements (policy_id, code, effective_from) VALUES (%s, %s, %s)",
+                              (self.policies[e["policy"]]["id"], e["code"], self.today - timedelta(days=e["start_days_ago"])))
+
+    def add_policies(self, policies: list[dict]):
+        for p in policies:
             start = self.today - timedelta(days=p["start_days_ago"])
             end = start + timedelta(days=POLICY_TERM_DAYS - 1)
             pid = self.next_id("policies")
@@ -722,24 +760,33 @@ class Seeder:
         folder = self.output_dir / "documents" / claim["claim_number"]
         folder.mkdir(parents=True, exist_ok=True)
         for doc in docs:
-            key = f"claims/{claim['claim_number']}/{doc['file_name']}"
+            key = f"tenants/{self.tenant}/claims/{claim['claim_number']}/{doc['file_name']}"
             self.minio.put_object(self.bucket, key, io.BytesIO(doc["pdf"]), len(doc["pdf"]),
                                   content_type="application/pdf")
             (folder / doc["file_name"]).write_bytes(doc["pdf"])
             doc_id = self.conn.execute(
                 "INSERT INTO claim_documents (claim_id, doc_type, file_name, object_key, content_type, sha256, "
-                "uploaded_by, uploaded_at) VALUES (%s, %s, %s, %s, 'application/pdf', %s, %s, %s) RETURNING id",
+                "uploaded_by, uploaded_at, size_bytes, scan_status, scan_detail, page_count) "
+                "VALUES (%s, %s, %s, %s, 'application/pdf', %s, %s, %s, %s, 'clean', %s, %s) RETURNING id",
                 (claim["id"], doc["doc_type"], doc["file_name"], key, sha256(doc["pdf"]), claim["customer_id"],
-                 uploaded_at)).fetchone()[0]
+                 uploaded_at, len(doc["pdf"]), *self.scan(doc["file_name"], doc["pdf"]))).fetchone()[0]
             doc["object_key"] = key
             self.counts["documents"] += 1
-            if with_fields:  # past claims were already processed: keep what the Document agent would have stored
-                f = doc["fields"]
+            if with_fields:  # past claims were already processed: let the Document agent read the file
+                read = document.extract(doc["doc_type"], doc["pdf"], "application/pdf", doc["file_name"])
+                f = {**read["fields"], "read_by": read["method"]}
                 self.conn.execute(
-                    "INSERT INTO extracted_fields (document_id, claim_id, fields, invoice_number, vehicle_reg_no, amount, "
-                    "confidence, missing_fields, ocr_text, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                    (doc_id, claim["id"], Jsonb({**f, "extracted_by": "seed_data"}), f.get("invoice_number"),
-                     f["vehicle_reg_no"], f.get("total"), 0.98, Jsonb([]), doc["text"], uploaded_at))
+                    "INSERT INTO extracted_fields (document_id, claim_id, fields, original_fields, field_meta, low_confidence, "
+                    "invoice_number, vehicle_reg_no, amount, confidence, missing_fields, ocr_text, created_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (doc_id, claim["id"], Jsonb(f), Jsonb(f), Jsonb(read["field_meta"]), Jsonb(read["low_confidence"]),
+                     f.get("invoice_number"), f.get("vehicle_reg_no"), f.get("total"), read["confidence"],
+                     Jsonb(read["missing_fields"]), read["text"], uploaded_at))
+
+    @staticmethod
+    def scan(file_name: str, data: bytes) -> tuple[str, int]:
+        checked = check_file(file_name, data)
+        return checked.scan_detail, checked.page_count
 
     # --- claims ------------------------------------------------------------
 
@@ -752,25 +799,25 @@ class Seeder:
         self.conn.execute(
             "INSERT INTO claims (id, claim_number, customer_id, policy_id, accident_date, accident_location, description, "
             "claimed_amount, accident_area, fault, police_report_filed, witness_present, status, assigned_to, "
-            "created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "created_at, updated_at, status_since) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (cid, claim["claim_number"], claim["customer_id"], policy["id"], accident, spec["location"],
              spec["description"], spec["amount"], spec["area"], spec["fault"], spec["police"], spec["witness"],
-             status, assigned_to, created, updated))
+             status, assigned_to, created, updated, updated))
         self.audit(policy["owner_row"]["email"], claim["customer_id"], "claim_submitted", "claim", cid, created,
                    {"claim_number": claim["claim_number"], "amount": spec["amount"]})
         self.claims.append(claim)
         return claim
 
     def decision(self, claim_id: int, by: str, email: str | None, outcome: str, when: datetime,
-                 reason: str, approved_loss: float | None = None, failed: list[str] | None = None):
+                 reason: str, approved_loss: float | None = None, failed: list[str] | None = None, code: str | None = None):
         # Same shape as the decision engine's rule_checks: {rule: {passed, detail}}
         rule_checks = ({rule: {"passed": rule not in (failed or []), "detail": "Historical claim (seed data)"}
                         for rule in RULES} if by == "decision_engine" else None)
         user_id = self.users[email] if email else None
         self.conn.execute(
-            "INSERT INTO decisions (claim_id, decided_by, user_id, outcome, rule_checks, approved_loss, reason, created_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            (claim_id, by, user_id, outcome, Jsonb(rule_checks) if rule_checks else None, approved_loss, reason, when))
+            "INSERT INTO decisions (claim_id, decided_by, user_id, outcome, rule_checks, approved_loss, reason, created_at, reason_code) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (claim_id, by, user_id, outcome, Jsonb(rule_checks) if rule_checks else None, approved_loss, reason, when, code))
         self.audit(email or "decision_engine", user_id, "decision_recorded", "claim", claim_id, when,
                    {"outcome": outcome, "reason": reason})
 
@@ -782,17 +829,17 @@ class Seeder:
         ref = f"SIMTXN-{when:%Y%m%d}-{claim['id']:06d}"
         payment_id = self.conn.execute(
             "INSERT INTO payments (claim_id, idempotency_key, approved_loss, deductible_applied, amount, status, "
-            "transaction_ref, approved_by, created_at) VALUES (%s, %s, %s, %s, %s, 'completed', %s, %s, %s) RETURNING id",
+            "transaction_ref, approved_by, created_at, completed_at) VALUES (%s, %s, %s, %s, %s, 'completed', %s, %s, %s, %s) RETURNING id",
             (claim["id"], f"pay-claim-{claim['id']}", approved_loss, min(deductible, approved_loss), amount, ref,
-             self.users[approver_email] if approver_email else None, when)).fetchone()[0]
+             self.users[approver_email] if approver_email else None, when, when)).fetchone()[0]
         self.audit("payment_simulator", None, "payment_completed", "payment", payment_id, when,
                    {"claim_id": claim["id"], "amount": amount, "transaction_ref": ref})
         self.counts["payments"] += 1
         return amount
 
-    def seed_past_claims(self):
+    def seed_past_claims(self, past_claims: list[dict] = PAST_CLAIMS):
         limit = float(os.getenv("AUTO_APPROVE_LIMIT", "20000"))
-        for raw in sorted(PAST_CLAIMS, key=lambda c: -c["accident_days_ago"]):
+        for raw in sorted(past_claims, key=lambda c: -c["accident_days_ago"]):
             policy = self.policies[raw["policy"]]
             city = policy["owner_row"]["city"]
             location = self.rng.choice(LOCATIONS[city])
@@ -830,7 +877,8 @@ class Seeder:
                 self.decision(claim["id"], "decision_engine", None, "human_review", decided,
                               "Sent to review: " + ", ".join(failed) + " rule failed.", failed=failed)
                 if outcome == "rejected":
-                    self.decision(claim["id"], "approver", raw["reviewer"], "rejected", reviewed, raw["reason"])
+                    self.decision(claim["id"], "approver", raw["reviewer"], "rejected", reviewed, raw["reason"],
+                                  code="not_covered")
                 elif outcome == "approved":
                     self.decision(claim["id"], "approver", raw["reviewer"], "approved", reviewed,
                                   "Approved after depreciation on parts as per the policy.", raw["approved_loss"])
@@ -913,6 +961,19 @@ class Seeder:
             result["expected"]["after_upload"] = {"decision": "auto_approved", "failing_rules": [],
                                                   "final_status": "Paid", "payment_amount": payment}
 
+    # --- second insurer ----------------------------------------------------
+
+    def seed_second_insurer(self):
+        other = SECOND_INSURER
+        self.conn.execute("INSERT INTO tenants (code, name) VALUES (%s, %s) ON CONFLICT (code) DO NOTHING", (other["code"], other["name"]))
+        self.tenant = other["code"]
+        self.customers[other["customer"]["key"]] = other["customer"]
+        self.add_staff([{**other["manager"], "role": "manager"}])
+        self.add_customers([other["customer"]], [other["policy"]])
+        self.add_policies([other["policy"]])
+        self.seed_past_claims([other["claim"]])
+        self.tenant = "demo"
+
     # --- the whole run -----------------------------------------------------
 
     def run(self):
@@ -920,43 +981,10 @@ class Seeder:
         self.seed_policies()
         self.seed_past_claims()
         self.seed_scenarios()
+        self.seed_second_insurer()
         self.save_remaining_limits()
         self.audit("seed_script", None, "seed_data_loaded", "system", None, self.now,
                    {"users": len(self.users), "policies": len(self.policies), "claims": len(self.claims)})
-
-
-# ---------------------------------------------------------------------------
-# Optional check: score the scenarios with the trained fraud model, if it exists
-# ---------------------------------------------------------------------------
-
-def fraud_check(seeder: Seeder) -> dict[int, dict] | None:
-    try:
-        sys.path.insert(0, str(PROJECT_ROOT / "backend"))
-        from app.fraud.features import claim_to_features
-        from app.fraud.model import score_claim
-        results = {}
-        for result in seeder.scenario_results:
-            claim = next(c for c in seeder.claims if c["id"] == result["claim_id"])
-            policy = seeder.policies[claim["policy_key"]]
-            owner = policy["owner_row"]
-            spec = claim["spec"]
-            # previous claims = this customer's claims submitted before this one
-            past = sum(1 for c in seeder.claims
-                       if c["customer_id"] == claim["customer_id"] and c["created"] < claim["created"])
-            changed = (seeder.today - timedelta(days=owner["address_changed_days_ago"])
-                       if owner["address_changed_days_ago"] else None)
-            features = claim_to_features(
-                policy_start=policy["start"], accident_date=claim["accident"], claim_date=claim["created"].date(),
-                past_claims=past, vehicle_year=policy["year"], holder_birth_date=owner["dob"],
-                policy_type=policy["type"], vehicle_category=policy["category"],
-                insured_value_inr=policy["idv"], deductible_inr=policy["deductible"],
-                accident_area=spec["area"], fault=spec["fault"], police_report_filed=spec["police"],
-                witness_present=spec["witness"], address_changed_on=changed)
-            results[result["scenario"]] = score_claim(features)
-        return results
-    except Exception as e:  # model not trained on this laptop, or packages missing: the check is optional
-        print(f"\nFraud model check skipped ({type(e).__name__}: {e})")
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -967,7 +995,8 @@ def reset(conn: psycopg.Connection, minio: Minio, bucket: str):
     conn.execute(f"TRUNCATE {', '.join(RESET_TABLES)} RESTART IDENTITY CASCADE")
     conn.execute("DELETE FROM users WHERE NOT (email = ANY(%s))", (DEMO_EMAILS,))
     conn.execute("SELECT setval(pg_get_serial_sequence('users', 'id'), (SELECT max(id) FROM users))")
-    to_delete = (DeleteObject(o.object_name) for o in minio.list_objects(bucket, prefix="claims/", recursive=True))
+    to_delete = (DeleteObject(o.object_name) for prefix in ("claims/", "tenants/")
+                 for o in minio.list_objects(bucket, prefix=prefix, recursive=True))
     for error in minio.remove_objects(bucket, to_delete):
         print(f"Could not delete {error.name}: {error.message}")
 
@@ -976,7 +1005,7 @@ class SeedError(RuntimeError):
     pass
 
 
-def run_seed(reset_first: bool = False, output_dir: Path = GENERATED_DIR, check_fraud: bool = True) -> dict:
+def run_seed(reset_first: bool = False, output_dir: Path = GENERATED_DIR, score_past_claims: bool = True) -> dict:
     """Creates the data (used by main() and by the automated tests). Returns the scenarios.json content."""
     load_dotenv(PROJECT_ROOT / ".env")
     database_url = os.getenv("DATABASE_URL")
@@ -997,13 +1026,8 @@ def run_seed(reset_first: bool = False, output_dir: Path = GENERATED_DIR, check_
     except Exception as e:
         raise SeedError(f"Cannot reach PostgreSQL: {e}\nIs Docker running? docker compose up -d") from e
 
+    migrate.run()
     with conn:
-        has_columns = conn.execute(
-            "SELECT count(*) FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'date_of_birth'"
-        ).fetchone()[0]
-        if not has_columns:
-            raise SeedError("The database is missing the fraud feature columns. "
-                            "Apply db/migrations/002_fraud_features.sql first.")
         already = conn.execute("SELECT (SELECT count(*) FROM policies) + (SELECT count(*) FROM claims)").fetchone()[0]
         if already and not reset_first:
             raise SeedError("The database already has policies or claims. Run again with --reset to wipe and recreate them.")
@@ -1013,17 +1037,18 @@ def run_seed(reset_first: bool = False, output_dir: Path = GENERATED_DIR, check_
         seeder.run()
     conn.close()  # the `with` block committed everything in one transaction
 
-    fraud = fraud_check(seeder) if check_fraud else None
-    for result in seeder.scenario_results:
-        score = fraud.get(result["scenario"]) if fraud else None
-        result["fraud_check_at_seed"] = (
-            {"score": score["score"], "risk_level": score["risk_level"], "model_version": score["model_version"]}
-            if score else None)
+    scored = 0
+    if score_past_claims:  # oldest first, with the real model: a later claim's score depends on the earlier ones
+        try:
+            from app.maintenance import score_missing
+            scored = score_missing()
+        except Exception as e:  # model file not trained yet: the API scores them once it exists
+            print(f"Past claims not scored yet ({type(e).__name__}: {e})")
     out = {
         "generated_at": seeder.now.isoformat(),
         "reference_date": seeder.today.isoformat(),
         "auto_approve_limit": float(os.getenv("AUTO_APPROVE_LIMIT", "20000")),
-        "fraud_risk_threshold": float(os.getenv("FRAUD_RISK_THRESHOLD", "0.5")),
+        "past_claims_scored": scored,
         "password_for_all_users": PASSWORD,
         "rules": RULES,
         "counts": {"users": len(seeder.users), "policies": len(seeder.policies), "past_claims": len(PAST_CLAIMS),
@@ -1048,27 +1073,18 @@ def main():
         print("Reset: removed claims, policies, claim files and non-demo users.")
 
     c = out["counts"]
-    threshold = out["fraud_risk_threshold"]
     print(f"\nGenerated: users {c['users']} | policies {c['policies']} | claims {c['past_claims']} past + "
           f"{c['scenarios']} test scenarios | documents {c['documents']} | payments {c['payments']}")
     print(f"Expected results: {GENERATED_DIR / 'scenarios.json'}")
     print(f"PDF copies:       {GENERATED_DIR / 'documents'}\n")
-    print(f"{'#':<3}{'Claim':<17}{'Customer':<27}{'Amount':>11}  {'Fraud':<14}Expected")
-    problems = []
+    print(f"{'#':<3}{'Claim':<17}{'Customer':<27}{'Amount':>11}  Expected")
     for r in out["scenarios"]:
         exp = r["expected"]
         outcome = exp.get("decision") or exp.get("status_after_workflow")
         rules = ", ".join(exp["failing_rules"]) or "none"
-        score = r["fraud_check_at_seed"]
-        fraud_text = f"{score['score']:.2f} {score['risk_level']}" if score else "-"
         print(f"{r['scenario']:<3}{r['claim_number']:<17}{r['customer_email']:<27}{inr(r['claimed_amount']):>11}  "
-              f"{fraud_text:<14}{outcome} (fails: {rules})")
-        if score:
-            should_be_high = "fraud" in exp["failing_rules"]
-            if should_be_high != (score["score"] >= threshold):
-                problems.append(f"scenario {r['scenario']}: fraud score {score['score']} vs threshold {threshold}")
-    if problems:
-        print("\nWARNING: the fraud model does not agree with the expected results:\n  " + "\n  ".join(problems))
+              f"{outcome} (fails: {rules})")
+    print(f"\nFraud scores calculated for {out['past_claims_scored']} past claims.")
     print("\nNext: process the 8 scenarios through the app (they are 'Submitted' claims).")
     print("Log in with any user above, password Demo@1234. Browse the files at http://localhost:9001")
 

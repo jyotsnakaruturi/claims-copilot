@@ -17,7 +17,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .config import settings
-from .db import connect, get_db
+from .db import connect, get_db, scope
 
 ROLES = ("customer", "approver", "manager", "admin")
 REVIEWERS = ("approver", "manager")
@@ -33,10 +33,19 @@ class User:
     email: str
     full_name: str
     approval_limit: float | None = None
+    tenant_id: int | None = None      # the insurer this person belongs to (None = the workflow)
 
     @property
     def is_system(self) -> bool:
         return self.role == SYSTEM_ROLE
+
+
+_COLUMNS = "id, role, email, full_name, approval_limit, tenant_id"
+
+
+def _user(row: dict) -> User:
+    return User(row["id"], row["role"], row["email"], row["full_name"],
+                float(row["approval_limit"]) if row["approval_limit"] is not None else None, row["tenant_id"])
 
 
 def create_token(user: User, minutes: int | None = None) -> str:
@@ -76,8 +85,8 @@ def user_from_token(token: str, conn: psycopg.Connection | None = None) -> User:
 
     def load(c: psycopg.Connection):
         return c.execute(
-            "SELECT id, role, email, full_name, approval_limit FROM users WHERE id = %s AND is_active",
-            (int(claims["sub"]),)).fetchone()
+            f"SELECT {_COLUMNS} FROM users WHERE id = %s AND is_active "
+            "AND tenant_id IN (SELECT id FROM tenants WHERE is_active)", (int(claims["sub"]),)).fetchone()
 
     if conn is not None:
         row = load(conn)
@@ -86,19 +95,17 @@ def user_from_token(token: str, conn: psycopg.Connection | None = None) -> User:
             row = load(c)
     if not row:
         raise AuthError("User not found or deactivated")
-    return User(row["id"], row["role"], row["email"], row["full_name"],
-                float(row["approval_limit"]) if row["approval_limit"] is not None else None)
+    return _user(row)
 
 
 def authenticate(conn: psycopg.Connection, email: str, password: str) -> User | None:
     row = conn.execute(
-        "SELECT id, role, email, full_name, approval_limit FROM users "
-        "WHERE lower(email) = lower(%s) AND is_active AND password_hash = crypt(%s, password_hash)",
+        f"SELECT {_COLUMNS} FROM users WHERE tenant_id IN (SELECT id FROM tenants WHERE is_active) "
+        "AND lower(email) = lower(%s) AND is_active AND password_hash = crypt(%s, password_hash)",
         (email.strip(), password)).fetchone()
     if not row:
         return None
-    return User(row["id"], row["role"], row["email"], row["full_name"],
-                float(row["approval_limit"]) if row["approval_limit"] is not None else None)
+    return _user(row)
 
 
 def require_token_role(token: str, *roles: str) -> User:
@@ -121,6 +128,7 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer),
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(e)) from e
     if user.is_system:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "System tokens cannot call the API")
+    scope(conn, user)  # from here PostgreSQL only shows this person's insurer (and a customer's own claims)
     return user
 
 

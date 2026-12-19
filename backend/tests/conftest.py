@@ -8,12 +8,15 @@ model and template summaries, so they are fast and cost nothing.
 
 Run from the backend folder:   pytest            (everything)
                                pytest -m "not integration"   (unit tests only)
+The integration files do not depend on each other. With TEST_SUITE=<name> a run gets its own database and bucket
+(claims_test_<name>), so several files can run at the same time:  python ../scripts/run_tests.py
 """
 
 from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -25,12 +28,14 @@ sys.path.insert(0, str(ROOT / "scripts"))
 load_dotenv(ROOT / ".env")
 
 MAIN_DB = os.getenv("DATABASE_URL", "")
-TEST_DB = os.getenv("TEST_DATABASE_URL") or (MAIN_DB.rsplit("/", 1)[0] + "/claims_test" if MAIN_DB else "")
+SUITE = os.getenv("TEST_SUITE", "")
+TEST_DB = os.getenv("TEST_DATABASE_URL") or (
+    MAIN_DB.rsplit("/", 1)[0] + "/claims_test" + (f"_{SUITE}" if SUITE else "") if MAIN_DB else "")
 
 # Set BEFORE any app module is imported (app.config reads the environment once)
 os.environ.update({
     "DATABASE_URL": TEST_DB,
-    "MINIO_BUCKET": "claims-test",
+    "MINIO_BUCKET": "claims-test" + (f"-{SUITE}" if SUITE else ""),
     "EMBEDDING_MODEL": "fake",
     "SUMMARY_PROVIDERS": "template",
     "CHAT_PROVIDERS": "fake",
@@ -40,6 +45,9 @@ os.environ.update({
     "WARM_UP": "false",
     "FRAUD_SERVICE_ENABLED": "true",
     "JWT_SECRET": "test-secret-not-for-production-0123456789",
+    "MAINTENANCE_MINUTES": "0",          # tests call maintenance.run_once() themselves
+    "FRAUD_SERVICE_URL": "", "PAYMENT_GATEWAY_URL": "", "SERVICE_KEY": "",   # both services inside the test process
+    "PAYMENT_LEDGER_PATH": os.path.join(tempfile.mkdtemp(prefix="claims-test-"), "ledger.sqlite"),
 })
 
 FRAUD_MODEL = Path(os.getenv("FRAUD_MODEL_PATH") or ROOT / "models" / "fraud_model.joblib")
@@ -71,16 +79,16 @@ def seeded(tmp_path_factory):
         admin.execute(f'CREATE DATABASE "{test_name}"')
     with psycopg.connect(TEST_DB, autocommit=True) as conn:
         conn.execute((ROOT / "db" / "init.sql").read_text(encoding="utf-8"))
-        for migration in sorted((ROOT / "db" / "migrations").glob("*.sql")):
-            conn.execute(migration.read_text(encoding="utf-8"))
 
+    from app import migrate
     from app.config import reload_settings
     reload_settings()
+    assert "003_tenants_review_payments.sql" in migrate.run() and migrate.run() == []  # each file once
     import ingest_policies
     import seed_data
     assert ingest_policies.ingest(verbose=False) > 0
     out_dir = tmp_path_factory.mktemp("generated")
-    data = seed_data.run_seed(reset_first=True, output_dir=out_dir, check_fraud=False)
+    data = seed_data.run_seed(reset_first=True, output_dir=out_dir, score_past_claims=False)
     data["output_dir"] = out_dir
     return data
 
@@ -108,8 +116,17 @@ def processed(seeded, scenarios):
     return results
 
 
+@pytest.fixture()
+def db(seeded):
+    """Full-access connection to the test database, committing every statement."""
+    import psycopg
+    from psycopg.rows import dict_row
+    with psycopg.connect(TEST_DB, row_factory=dict_row, autocommit=True) as conn:
+        yield conn
+
+
 @pytest.fixture(scope="session")
-def client(processed):
+def client(seeded):
     from fastapi.testclient import TestClient
     from app.main import app
     with TestClient(app) as c:

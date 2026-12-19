@@ -15,16 +15,17 @@ import os
 import threading
 from contextlib import asynccontextmanager
 
+import httpx
 import psycopg
 import redis
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import storage
+from . import maintenance, migrate, storage
 from .config import settings
 from .jobs import warm_up
 from .mcp_server import mcp
-from .routers import assist, auth, claims, misc
+from .routers import assist, auth, casework, claims, misc
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("claims")
@@ -55,6 +56,7 @@ def production_checks():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    migrate.run()  # before anything reads the database
     production_checks()
     try:
         storage.ensure_bucket()
@@ -62,15 +64,19 @@ async def lifespan(app: FastAPI):
         log.warning("MinIO not ready: %s", e)
     if settings.workflow_mode == "inline" and os.getenv("WARM_UP", "true").lower() == "true":
         threading.Thread(target=warm_up, daemon=True).start()
+    stop = threading.Event()
+    if settings.maintenance_minutes > 0:
+        threading.Thread(target=maintenance.run_forever, args=(stop,), name="maintenance", daemon=True).start()
     async with mcp.session_manager.run():
         yield
+    stop.set()
 
 
 app = FastAPI(title="Motor Claims Copilot API", version="1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 
-for r in (auth.router, claims.router, misc.router, assist.router):
+for r in (auth.router, claims.router, casework.router, misc.router, assist.router):
     app.include_router(r, prefix="/api")
 app.mount("/mcp", mcp_app)
 
@@ -109,6 +115,16 @@ def health():
         result["minio"] = {"status": "ok", "bucket": settings.minio_bucket, "bucket_exists": exists}
     except Exception as e:
         result["minio"] = {"status": "error", "detail": str(e)}
+
+    for name, url in (("fraud_service", settings.fraud_service_url), ("payment_gateway", settings.payment_gateway_url)):
+        if not url:
+            result[name] = {"status": "ok", "mode": "inside the API"}
+            continue
+        try:
+            r = httpx.get(url.rstrip("/") + "/health", timeout=3)
+            result[name] = {"status": "ok" if r.status_code == 200 else "error", **r.json()}
+        except Exception as e:
+            result[name] = {"status": "error", "detail": e.__class__.__name__}
 
     result["workflow_mode"] = settings.workflow_mode
     return result

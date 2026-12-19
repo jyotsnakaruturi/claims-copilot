@@ -34,8 +34,40 @@ export const RULE_LABELS = {
   evidence: 'Documents complete and consistent',
   duplicates: 'No duplicate invoice or claim',
   history: 'Claim history within limit',
-  fraud: 'Fraud risk below threshold',
+  fraud: 'Fraud score below 30 of 100',
   availability: 'All checks completed',
+  reopened: 'Not reopened after a decision',
+}
+
+export const FIELD_LABELS = {
+  fir_number: 'FIR number', vehicle_reg_no: 'Vehicle number', gst: 'GST', gstin: 'GSTIN', total: 'Total amount',
+}
+export const nice = k => (FIELD_LABELS[k] || k.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase()))
+
+// The versions an action was based on, as short texts: "package_policy.pdf v2.0", "motor-xgb-2026-12-19"
+export const versionTexts = versions => ['policy_wording', 'fraud_model', 'summary_model'].map(k => versions?.[k]).filter(Boolean)
+  .map(v => (typeof v === 'object' ? `${v.title || v.document} v${v.version}` : String(v)))
+
+export const SCAN_LABELS = { clean: 'Checked, safe', not_scanned: 'uploaded before file checks existed' }
+
+export const MATCH_STATUS = {
+  cleared: ['good', 'Cleared: not a duplicate'],
+  confirmed: ['critical', 'Confirmed duplicate'],
+  pending_evidence: ['warning', 'Waiting for evidence'],
+}
+
+export function fileSize(bytes) {
+  if (!bytes) return ''
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+// "in 5 h", "2 days late"
+export function dueText(v) {
+  if (!v) return ''
+  const hours = (new Date(v) - Date.now()) / 3600000
+  const n = Math.abs(hours)
+  const span = n < 1 ? 'less than 1 h' : n < 48 ? `${Math.round(n)} h` : `${Math.round(n / 24)} days`
+  return hours < 0 ? `${span} late` : `due in ${span}`
 }
 
 // Status -> tone for badges (tone also has an icon, so colour is never the only signal)
