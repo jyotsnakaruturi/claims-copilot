@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
-import { Card, Empty, ErrorBox, Loading, StatusBadge, useApi } from '../../components'
-import { date, inr } from '../../format'
+import { Badge, Card, Empty, ErrorBox, Loading, StatusBadge, useApi } from '../../components'
+import { POLICY_STATUS_TONE, date, dueText, inr, nice } from '../../format'
 
 export default function MyClaims() {
   const claims = useApi('/claims', { poll: 10000 })
@@ -33,7 +33,7 @@ export default function MyClaims() {
                     <td>{c.vehicle_reg_no}</td>
                     <td>{date(c.accident_date)}</td>
                     <td className="num">{inr(c.claimed_amount)}</td>
-                    <td><StatusBadge status={c.status} /></td>
+                    <td><StatusBadge status={c.status} />{c.due_at && <div className="small warn-text">{dueText(c.due_at)}</div>}</td>
                     <td className="num">{c.paid_amount ? inr(c.paid_amount) : '—'}</td>
                   </tr>
                 ))}
@@ -45,20 +45,21 @@ export default function MyClaims() {
 
       <Card title="My policies">
         {policies.loading && <Loading />}
-        {policies.data && policies.data.length === 0 && <Empty>No policies are linked to your account yet.</Empty>}
+        {policies.data && policies.data.length === 0 && <Empty>No policies are linked to your account yet. Please contact your insurer.</Empty>}
         <div className="policy-grid">
           {(policies.data || []).map(p => (
             <div key={p.id} className={`policy-tile ${p.status !== 'active' ? 'inactive' : ''}`}>
               <div className="policy-top">
                 <strong>{p.vehicle_make} {p.vehicle_model}</strong>
-                <span className="muted small">{p.status}</span>
+                <Badge tone={POLICY_STATUS_TONE[p.status]}>{nice(p.status)}</Badge>
               </div>
               <div className="muted small">{p.vehicle_reg_no} · {p.policy_number}</div>
-              <div className="small">{p.policy_type.replace('_', ' ')} · {date(p.start_date)} – {date(p.end_date)}</div>
+              <div className="small">{nice(p.policy_type)} · {date(p.start_date)} – {date(p.end_date)}</div>
               <div className="small">Deductible {inr(p.deductible)} · Remaining cover {inr(p.remaining_limit)}</div>
             </div>
           ))}
         </div>
+        <p className="muted small spaced-top">To add a vehicle or renew a policy, or if a date is wrong, contact your insurer. Only they can change your policies.</p>
       </Card>
     </div>
   )

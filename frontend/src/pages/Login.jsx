@@ -10,12 +10,12 @@ const DEMO_ACCOUNTS = import.meta.env.DEV
      ['manager@example.com', 'Manager'], ['admin@example.com', 'Admin']]
   : []
 
+// Nobody can create an account here: an admin adds staff, and customers together with their policy.
 export default function Login() {
-  const { login, register } = useAuth()
+  const { login } = useAuth()
   const navigate = useNavigate()
   const [params] = useSearchParams()
-  const [mode, setMode] = useState('login')
-  const [form, setForm] = useState({ email: '', password: '', full_name: '', phone: '', date_of_birth: '' })
+  const [form, setForm] = useState({ email: '', password: '' })
   const [error, setError] = useState(params.get('expired') ? 'Your session has ended. Please log in again.' : '')
   const [busy, setBusy] = useState(false)
   const set = k => e => setForm({ ...form, [k]: e.target.value })
@@ -25,11 +25,8 @@ export default function Login() {
     setBusy(true)
     setError('')
     try {
-      const user = mode === 'login'
-        ? await login(form.email.trim(), form.password)
-        : await register({ full_name: form.full_name, email: form.email.trim(), password: form.password,
-                           phone: form.phone || null, date_of_birth: form.date_of_birth || null })
-      navigate(ROLE_HOME[user.role], { replace: true })
+      const user = await login(form.email.trim(), form.password)
+      navigate(user.must_change_password ? '/password' : ROLE_HOME[user.role], { replace: true })
     } catch (err) {
       setError(err.message)
     } finally {
@@ -42,34 +39,19 @@ export default function Login() {
       <div className="login-card">
         <div className="brand brand-lg"><span className="brand-mark" aria-hidden="true">✓</span> Claims Copilot</div>
         <p className="muted">Motor insurance claims: submit, track and review.</p>
-        <div className="tabs" role="tablist">
-          <button role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Log in</button>
-          <button role="tab" aria-selected={mode === 'register'} className={mode === 'register' ? 'active' : ''} onClick={() => setMode('register')}>Create account</button>
-        </div>
         <form onSubmit={submit} className="stack">
-          {mode === 'register' && (
-            <Field label="Full name"><input required minLength={2} value={form.full_name} onChange={set('full_name')} autoComplete="name" /></Field>
-          )}
           <Field label="Email"><input type="email" required value={form.email} onChange={set('email')} autoComplete="email" /></Field>
-          <Field label="Password" hint={mode === 'register' ? 'At least 8 characters' : null}>
-            <input type="password" required minLength={mode === 'register' ? 8 : 1} value={form.password} onChange={set('password')}
-                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
-          </Field>
-          {mode === 'register' && (
-            <div className="grid-2">
-              <Field label="Phone (optional)"><input value={form.phone} onChange={set('phone')} autoComplete="tel" /></Field>
-              <Field label="Date of birth (optional)"><input type="date" value={form.date_of_birth} onChange={set('date_of_birth')} /></Field>
-            </div>
-          )}
+          <Field label="Password"><input type="password" required value={form.password} onChange={set('password')} autoComplete="current-password" /></Field>
           <ErrorBox error={error} />
-          <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Log in' : 'Create account'}</button>
+          <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Please wait…' : 'Log in'}</button>
         </form>
-        {DEMO_ACCOUNTS.length > 0 && mode === 'login' && (
+        <p className="muted small spaced-top">New customer? Your insurer creates your account together with your policy.</p>
+        {DEMO_ACCOUNTS.length > 0 && (
           <div className="demo-accounts">
             <span className="muted small">Demo accounts (local development only, password Demo@1234):</span>
             <div className="chip-row">
               {DEMO_ACCOUNTS.map(([email, label]) => (
-                <button key={email} type="button" className="chip" onClick={() => setForm({ ...form, email, password: '' })}>{label}</button>
+                <button key={email} type="button" className="chip" onClick={() => setForm({ email, password: '' })}>{label}</button>
               ))}
             </div>
           </div>

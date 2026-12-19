@@ -1,12 +1,13 @@
 r"""
 LangGraph workflow: runs the agents in order for one claim.
 
-    start -> document --(documents missing)--> request_documents -> END
-                      \--> policy ---\
-                      \--> duplicates -> fraud -> summary -> decide --(auto-approved)--> pay -> END
-                                                                     \--(human review)--> END
+    start -> document --> policy -----\
+                      \-> duplicates -> fraud -> summary --(documents missing)--> request_documents -> END
+                                                         \-> decide --(auto-approved)--> pay -> END
+                                                                   \--(human review)--> END
 
-Policy and duplicate checks run in parallel once the documents are read.
+Policy and duplicate checks run in parallel once the documents are read. They also run while documents are missing, so
+a reviewer sees what is known so far; everything is checked again when the documents arrive.
 Every step calls the MCP tools; a failed step is recorded and the claim continues, so the
 decision engine sees the gap and sends the claim to a person (it never approves on missing data).
 The graph "pauses for human review" by ending with the claim in Pending review / Escalated;
@@ -86,18 +87,6 @@ def after_start(state: ClaimState) -> str:
     return "end" if state.get("skip") else "document"
 
 
-def after_documents(state: ClaimState):
-    if state["evidence"]["missing_documents"]:
-        return "request_documents"
-    return ["policy", "duplicates"]  # run in parallel
-
-
-async def request_documents(state: ClaimState, config) -> dict:
-    result = await _tools(config).call("claims_request_documents", claim_id=state["claim_id"],
-                                       missing_documents=state["evidence"]["missing_documents"])
-    return {"decision": {"outcome": "more_info_requested", **result}, "steps": ["request_documents"]}
-
-
 async def check_policy(state: ClaimState, config) -> dict:
     try:
         return {"policy_check": await _tools(config).call("policy_verify", claim_id=state["claim_id"]),
@@ -133,14 +122,25 @@ async def write_summary(state: ClaimState, config) -> dict:
         return {"summary": None, "steps": [f"summary (failed: {str(e)[:120]})"]}
 
 
+def after_summary(state: ClaimState) -> str:
+    return "request_documents" if state["evidence"]["missing_documents"] else "decide"
+
+
+async def request_documents(state: ClaimState, config) -> dict:
+    result = await _tools(config).call("claims_request_documents", claim_id=state["claim_id"],
+                                       missing_documents=state["evidence"]["missing_documents"])
+    return {"decision": {"outcome": "more_info_requested", **result}, "steps": ["request_documents"]}
+
+
 async def make_decision(state: ClaimState, config) -> dict:
     d = decide(DecisionInput(
         claimed_amount=float(state["claim"]["claimed_amount"]),
         auto_approve_limit=settings.auto_approve_limit,
-        fraud_threshold=settings.fraud_risk_threshold,
+        fraud_threshold=settings.fraud_review_score,
         history_max_claims_per_year=settings.history_max_claims_per_year,
         policy_check=state.get("policy_check"), evidence=state.get("evidence"),
-        duplicates=state.get("duplicates"), fraud=state.get("fraud"), errors=state.get("errors") or {}))
+        duplicates=state.get("duplicates"), fraud=state.get("fraud"), errors=state.get("errors") or {},
+        reopened=bool(state["claim"].get("reopen_count"))))
     recorded = await _tools(config).call("claims_record_decision", claim_id=state["claim_id"], outcome=d.outcome,
                                          rule_checks=d.rule_checks, reason=d.reason)
     return {"decision": {"outcome": d.outcome, "failed_rules": d.failed_rules, "reason": d.reason, **recorded},
@@ -174,20 +174,21 @@ def build_graph():
     g = StateGraph(ClaimState)
     g.add_node("start", _timed(start))
     g.add_node("document", _timed(read_documents))
-    g.add_node("request_documents", _timed(request_documents))
     g.add_node("policy", _timed(check_policy))
     g.add_node("duplicates", _timed(check_duplicates))
     g.add_node("fraud", _timed(score_fraud))
     g.add_node("summary", _timed(write_summary))
+    g.add_node("request_documents", _timed(request_documents))
     g.add_node("decide", _timed(make_decision))
     g.add_node("pay", _timed(pay))
     g.add_edge(START, "start")
     g.add_conditional_edges("start", after_start, {"end": END, "document": "document"})
-    g.add_conditional_edges("document", after_documents, ["request_documents", "policy", "duplicates"])
-    g.add_edge("request_documents", END)
+    g.add_edge("document", "policy")  # run in parallel
+    g.add_edge("document", "duplicates")
     g.add_edge(["policy", "duplicates"], "fraud")  # waits for both
     g.add_edge("fraud", "summary")
-    g.add_edge("summary", "decide")
+    g.add_conditional_edges("summary", after_summary, ["request_documents", "decide"])
+    g.add_edge("request_documents", END)
     g.add_conditional_edges("decide", after_decision, {"pay": "pay", "end": END})
     g.add_edge("pay", END)
     return g.compile()
@@ -203,24 +204,9 @@ async def run_async(claim_id: int, force: bool = False) -> dict:
 
 
 def run_claim_workflow(claim_id: int, force: bool = False) -> dict:
-    """Synchronous entry point (Celery task, FastAPI background task, tests)."""
-    try:
-        state = asyncio.run(run_async(claim_id, force))
-    except Exception:
-        log.exception("Workflow crashed for claim %s", claim_id)
-        _mark_failed(claim_id)
-        raise
+    """Synchronous entry point (jobs.py, scripts, tests). A crash is raised to the caller: jobs.py retries it and
+    hands the claim to a person after the last attempt, so a claim never stays stuck in Processing."""
+    state = asyncio.run(run_async(claim_id, force))
     log.info("Claim %s workflow: %s", claim_id, " > ".join(state.get("steps", [])))
     return {"claim_id": claim_id, "steps": state.get("steps", []), "decision": state.get("decision"),
             "errors": state.get("errors", {}), "skipped": state.get("skip")}
-
-
-def _mark_failed(claim_id: int) -> None:
-    """A crash must never leave a claim stuck in Processing: hand it to a person."""
-    from .db import connect
-    from .events import audit, set_status
-    with connect() as conn:
-        row = conn.execute("SELECT status FROM claims WHERE id = %s", (claim_id,)).fetchone()
-        if row and row["status"] == "Processing":
-            set_status(conn, claim_id, "Pending review")
-            audit(conn, "workflow", None, "workflow_failed", "claim", claim_id, {"note": "sent to review"})

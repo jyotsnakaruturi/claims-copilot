@@ -32,9 +32,10 @@ def safe_name(file_name: str) -> str:
     return keep[-80:] or "file"
 
 
-def put_claim_file(claim_number: str, file_name: str, data: bytes, content_type: str) -> str:
-    """Stores the bytes and returns the object key, e.g. claims/CLM-2026-000021/3f2a-repair_invoice.pdf"""
-    key = f"claims/{claim_number}/{uuid.uuid4().hex[:8]}-{safe_name(file_name)}"
+def put_claim_file(tenant_code: str, claim_number: str, file_name: str, data: bytes, content_type: str) -> str:
+    """Stores the bytes in the insurer's own folder and returns the object key,
+    e.g. tenants/demo/claims/CLM-2026-000021/3f2a-repair_invoice.pdf (older files: claims/CLM-.../...)"""
+    key = f"tenants/{tenant_code}/claims/{claim_number}/{uuid.uuid4().hex[:8]}-{safe_name(file_name)}"
     client().put_object(settings.minio_bucket, key, io.BytesIO(data), len(data), content_type=content_type)
     return key
 

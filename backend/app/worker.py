@@ -26,13 +26,26 @@ celery_app.conf.update(
 )
 
 
-@celery_app.task(name="process_claim", bind=True, max_retries=2, default_retry_delay=30)
-def process_claim(self, claim_id: int, force: bool = False) -> dict:
-    from .workflow import run_claim_workflow
+@celery_app.task(name="process_claim", bind=True, max_retries=None)
+def process_claim(self, claim_id: int, force: bool = False, job_id: int | None = None) -> dict:
+    """jobs.py decides how often and when to retry, and records every attempt."""
+    from .jobs import RetryLater, create_job, run_job
+    job_id = job_id or create_job(claim_id, force)
     try:
-        return run_claim_workflow(claim_id, force)
-    except Exception as e:
-        raise self.retry(exc=e)
+        return run_job(job_id)
+    except RetryLater as e:
+        raise self.retry(args=(claim_id, force, job_id), kwargs={}, countdown=e.seconds, exc=e)
+
+
+@celery_app.task(name="complete_checks")
+def complete_checks(claim_id: int) -> bool:
+    """One claim at a time, so a new claim never waits long behind older ones."""
+    from .missing_checks import complete, log
+    try:
+        return complete(claim_id)
+    except Exception as e:  # maintenance.py sends it again
+        log.warning("Could not add the missing checks to claim %s: %s", claim_id, e)
+        return False
 
 
 # Load the models when the worker starts, not on the first claim, and only in the process that runs claims.

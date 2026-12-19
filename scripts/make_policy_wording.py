@@ -9,13 +9,17 @@ Real policy wording PDFs can be added to data/policies/ later; ingest_policies.p
 Run from the project folder:
     backend\\.venv\\Scripts\\python.exe scripts\\make_policy_wording.py
 
-Writes data/policies/package_policy.pdf            (policy_type: comprehensive)
-       data/policies/standalone_own_damage_policy.pdf (policy_type: own_damage)
-       data/policies/liability_only_policy.pdf     (policy_type: third_party)
+Writes data/policies/package_policy_2025.pdf       (comprehensive, version 1.0: losses up to 31/12/2025)
+       data/policies/package_policy.pdf            (comprehensive, version 2.0: losses from 01/01/2026)
+       data/policies/standalone_own_damage_policy.pdf (own_damage)
+       data/policies/liability_only_policy.pdf     (third_party)
+       data/policies/engine_protection_endorsement.pdf (endorsement ENG-PROTECT)
+       data/policies/manifest.json                 (type, version and validity dates of each file)
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fpdf import FPDF
@@ -106,14 +110,53 @@ ADDONS = ("D", "Add-on covers (apply only if shown in the schedule)", [
      "excludes."),
 ])
 
+ENGINE_PROTECTION = ("E", "Endorsement ENG-PROTECT: Engine Protection", [
+    ("E.1", "Cover added", "In return for an additional premium, exclusion 1.7 of Section 1 (engine damage from water) does "
+     "not apply. We will pay for damage to the engine, gearbox or differential caused by water entering it, or by leakage "
+     "of lubricating oil after an accident."),
+    ("E.2", "When this endorsement applies", "This endorsement applies only to losses that happen on or after the date the "
+     "endorsement starts and while the policy is in force. It does not apply to losses before that date."),
+    ("E.3", "Conditions", "There is no cover if the insured tries to start or drive the vehicle after it has stalled in "
+     "water and this makes the damage worse."),
+])
+
+
+def edition_2025(section: tuple) -> tuple:
+    """The older wording (version 1.0): clauses 1.4, 1.8 and C.3 were different."""
+    changed = {
+        "1.4": "For every claim under this section the insured bears the deductible shown in the schedule (Rs. 500 for cars "
+               "up to 1500 cc and Rs. 1,000 above 1500 cc, plus any voluntary deductible chosen). We pay the approved loss "
+               "minus the deductible.",
+        "1.8": "We will not pay for damage to tyres and tubes in any event.",
+        "C.3": "Claims of Rs. 10,000 or less with complete and consistent documents, a policy in force on the date of accident "
+               "and no adverse findings may be settled without a surveyor. All other claims are reviewed by an authorised "
+               "claims officer.",
+    }
+    letter, heading, clauses = section
+    return letter, heading, [(no, name, changed.get(no, text)) for no, name, text in clauses]
+
+
+# file -> (title, sections, what the Policy agent needs to know about it)
+PACKAGE = [PERIOD, OWN_DAMAGE, LIABILITY, GENERAL, CLAIMS, ADDONS]
 POLICIES = {
-    "package_policy.pdf": ("Private Car Package Policy", "comprehensive",
-                           [PERIOD, OWN_DAMAGE, LIABILITY, GENERAL, CLAIMS, ADDONS]),
-    "standalone_own_damage_policy.pdf": ("Private Car Standalone Own Damage Policy", "own_damage",
-                                         [PERIOD, OWN_DAMAGE, GENERAL, CLAIMS, ADDONS]),
-    "liability_only_policy.pdf": ("Private Car Liability Only Policy", "third_party",
-                                  [PERIOD, LIABILITY, GENERAL, CLAIMS]),
+    "package_policy_2025.pdf": ("Private Car Package Policy", [edition_2025(s) for s in PACKAGE],
+                                {"policy_type": "comprehensive", "version": "1.0", "effective_from": None, "effective_to": "2025-12-31"}),
+    "package_policy.pdf": ("Private Car Package Policy", PACKAGE,
+                           {"policy_type": "comprehensive", "version": "2.0", "effective_from": "2026-01-01", "effective_to": None}),
+    "standalone_own_damage_policy.pdf": ("Private Car Standalone Own Damage Policy", [PERIOD, OWN_DAMAGE, GENERAL, CLAIMS, ADDONS],
+                                         {"policy_type": "own_damage", "version": "1.0"}),
+    "liability_only_policy.pdf": ("Private Car Liability Only Policy", [PERIOD, LIABILITY, GENERAL, CLAIMS],
+                                  {"policy_type": "third_party", "version": "1.0"}),
+    "engine_protection_endorsement.pdf": ("Endorsement: Engine Protection", [ENGINE_PROTECTION],
+                                          {"policy_type": "all", "version": "1.0", "kind": "endorsement",
+                                           "endorsement_code": "ENG-PROTECT"}),
 }
+
+
+def validity(info: dict) -> str:
+    if info.get("effective_from"):
+        return f"for losses from {info['effective_from']}"
+    return f"for losses up to {info['effective_to']}" if info.get("effective_to") else "for all loss dates"
 
 
 class WordingPDF(FPDF):
@@ -124,7 +167,7 @@ class WordingPDF(FPDF):
         self.cell(0, 5, f"{NOTE}  Page {self.page_no()}", align="C")
 
 
-def write_policy(file_name: str, title: str, policy_type: str, sections: list) -> None:
+def write_policy(file_name: str, title: str, info: dict, sections: list) -> None:
     pdf = WordingPDF(format="A4")
     pdf.set_margins(18, 18, 18)
     pdf.set_auto_page_break(True, 20)
@@ -135,7 +178,7 @@ def write_policy(file_name: str, title: str, policy_type: str, sections: list) -
     pdf.set_font("Helvetica", "B", 13)
     pdf.cell(0, 8, title, align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font("Helvetica", "", 9)
-    pdf.cell(0, 6, f"Policy type: {policy_type}", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.cell(0, 6, f"Policy type: {info['policy_type']}  |  Version {info['version']}, {validity(info)}", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(4)
     for _, heading, clauses in sections:
         pdf.set_font("Helvetica", "B", 12)
@@ -153,9 +196,11 @@ def write_policy(file_name: str, title: str, policy_type: str, sections: list) -
 
 
 def main():
-    for file_name, (title, policy_type, sections) in POLICIES.items():
-        write_policy(file_name, title, policy_type, sections)
-        print(f"Wrote data/policies/{file_name} ({policy_type})")
+    for file_name, (title, sections, info) in POLICIES.items():
+        write_policy(file_name, title, info, sections)
+        print(f"Wrote data/policies/{file_name} ({info['policy_type']}, version {info['version']}, {validity(info)})")
+    manifest = {name: {"title": title, **info} for name, (title, _, info) in POLICIES.items()}
+    (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

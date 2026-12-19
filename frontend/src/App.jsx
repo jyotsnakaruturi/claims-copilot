@@ -3,6 +3,7 @@ import { useAuth } from './auth'
 import { useApi } from './components'
 import { ROLE_HOME } from './format'
 import Login from './pages/Login'
+import ChoosePassword from './pages/ChoosePassword'
 import Notifications from './pages/Notifications'
 import MyClaims from './pages/customer/MyClaims'
 import NewClaim from './pages/customer/NewClaim'
@@ -15,12 +16,13 @@ import Reports from './pages/manager/Reports'
 import Users from './pages/admin/Users'
 import AuditLog from './pages/admin/AuditLog'
 import Settings from './pages/admin/Settings'
+import Jobs from './pages/admin/Jobs'
 
 const NAV = {
   customer: [['/claims', 'My claims'], ['/claims/new', 'New claim'], ['/assistant', 'Ask the assistant']],
   approver: [['/review', 'Review queue'], ['/policy', 'Policy wording']],
-  manager: [['/review', 'Review queue'], ['/reports', 'Reports'], ['/policy', 'Policy wording'], ['/admin/audit', 'Activity']],
-  admin: [['/admin/users', 'Users'], ['/admin/settings', 'Rules'], ['/admin/audit', 'Activity'], ['/reports', 'Reports']],
+  manager: [['/review', 'Review queue'], ['/reports', 'Reports'], ['/policy', 'Policy wording'], ['/admin/audit', 'Activity'], ['/admin/jobs', 'Jobs']],
+  admin: [['/admin/users', 'Users'], ['/admin/settings', 'Rules'], ['/admin/audit', 'Activity'], ['/admin/jobs', 'Jobs'], ['/reports', 'Reports']],
 }
 
 function Layout() {
@@ -61,6 +63,7 @@ function Layout() {
 function RequireRole({ roles, children }) {
   const { user } = useAuth()
   if (!user) return <Navigate to="/login" replace />
+  if (user.must_change_password) return <Navigate to="/password" replace />
   if (roles && !roles.includes(user.role)) return <Navigate to={ROLE_HOME[user.role]} replace />
   return children
 }
@@ -71,6 +74,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to={ROLE_HOME[user.role]} replace /> : <Login />} />
+      <Route path="/password" element={user?.must_change_password ? <ChoosePassword /> : <Navigate to={user ? ROLE_HOME[user.role] : '/login'} replace />} />
       <Route element={only(null, <Layout />)}>
         <Route path="/claims" element={only(['customer'], <MyClaims />)} />
         <Route path="/claims/new" element={only(['customer'], <NewClaim />)} />
@@ -83,6 +87,7 @@ export default function App() {
         <Route path="/admin/users" element={only(['admin'], <Users />)} />
         <Route path="/admin/settings" element={only(['admin'], <Settings />)} />
         <Route path="/admin/audit" element={only(['admin', 'manager'], <AuditLog />)} />
+        <Route path="/admin/jobs" element={only(['admin', 'manager'], <Jobs />)} />
         <Route path="/notifications" element={<Notifications />} />
       </Route>
       <Route path="*" element={<Navigate to={user ? ROLE_HOME[user.role] : '/login'} replace />} />

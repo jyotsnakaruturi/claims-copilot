@@ -35,19 +35,23 @@ CHAT_SYSTEM = (
 
 
 def _clauses_text(clauses: list[dict]) -> str:
-    return "\n".join(f"[clause {c['clause']}] ({c['document']}, page {c['page']}) {c['text']}" for c in clauses)
+    return "\n".join(f"[clause {c['clause']}] ({c['document']} version {c['version']}, page {c['page']}) {c['text']}"
+                     for c in clauses)
 
 
 def _citations(clauses: list[dict]) -> list[dict]:
-    return [{"document": c["document"], "clause": c["clause"], "page": c["page"], "section": c["section"]}
-            for c in clauses]
+    return [{"document": c["document"], "title": c["title"], "version": c["version"], "clause": c["clause"], "page": c["page"],
+             "section": c["section"], "text": c["text"]} for c in clauses]
 
 
-def answer_policy_question(token: str, question: str, policy_type: str = "comprehensive") -> dict:
-    found = tools.policy_search(token, question, policy_type)
+def answer_policy_question(token: str, question: str, policy_type: str = "comprehensive", on_date: str | None = None,
+                           claim_id: int | None = None) -> dict:
+    found = tools.policy_search(token, question, policy_type, on_date, claim_id)
     clauses = found["clauses"]
+    basis = {"on_date": found["on_date"], "wording": found["wording"], "endorsements": found["endorsements"],
+             "policy_type": found["policy_type"]}
     if not clauses:
-        return {"answer": "The policy wording has not been loaded yet.", "citations": [], "provider": None}
+        return {"answer": f"No policy wording is on file that was valid on {found['on_date']}.", "citations": [], "provider": None, **basis}
     messages = [{"role": "system", "content": POLICY_SYSTEM},
                 {"role": "user", "content": f"POLICY CLAUSES ({found['policy_type']}):\n{_clauses_text(clauses)}"
                                             f"\n\nQUESTION: {question}"}]
@@ -55,12 +59,12 @@ def answer_policy_question(token: str, question: str, policy_type: str = "compre
         result = chat(messages, settings.chat_providers, max_tokens=500,
                       fake=lambda m: f"According to clause {clauses[0]['clause']}: {clauses[0]['text'][:200]}")
         return {"answer": result.text.strip(), "citations": _citations(clauses), "provider": result.provider,
-                "cached": result.cached}
+                "cached": result.cached, **basis}
     except LLMUnavailable:
         best = clauses[0]
         return {"answer": f"I could not reach the assistant right now. The most relevant clause is "
-                          f"{best['clause']} ({best['document']}): {best['text']}",
-                "citations": _citations(clauses), "provider": None}
+                          f"{best['clause']} ({best['document']} version {best['version']}): {best['text']}",
+                "citations": _citations(clauses), "provider": None, **basis}
 
 
 def _fallback_answer(overview: dict) -> str:

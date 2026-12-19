@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import getpass
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
@@ -29,8 +30,8 @@ def main():
     if password != getpass.getpass("Type it again: "):
         sys.exit("The two passwords do not match.")
     with connect() as conn:
-        row = conn.execute("UPDATE users SET password_hash = crypt(%s, gen_salt('bf')) WHERE lower(email) = %s "
-                           "RETURNING id", (password, email)).fetchone()
+        row = conn.execute("UPDATE users SET password_hash = crypt(%s, gen_salt('bf')), password_changed_at = %s "
+                           "WHERE lower(email) = %s RETURNING id", (password, datetime.now(timezone.utc), email)).fetchone()
         if not row:
             sys.exit(f"No user {email}")
         audit(conn, "set_password_script", row["id"], "password_changed", "user", row["id"])

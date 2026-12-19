@@ -34,6 +34,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 from app.agents import document  # noqa: E402
 from app.agents.summary import build_messages, parse_json, template_summary, valid_structure  # noqa: E402
+from app.fraud.model import risk_level  # noqa: E402
 from seed_data import DAMAGE, GARAGES, LOCATIONS, make_bill  # noqa: E402
 
 OUT_DIR = PROJECT_ROOT / "data" / "generated" / "summary_dataset"
@@ -48,16 +49,17 @@ VEHICLES = [("Maruti Suzuki", "Swift VXi"), ("Maruti Suzuki", "Baleno Zeta"), ("
             ("Kia", "Sonet HTX"), ("Honda", "City V"), ("Mahindra", "XUV300 W8"), ("Toyota", "Glanza G"),
             ("Kia", "Seltos HTK")]
 STATE_CODES = {"Hyderabad": "TS", "Bengaluru": "KA", "Vijayawada": "AP", "Chennai": "TN", "Pune": "MH"}
-FRAUD_FACTORS = [
-    ("who was at fault", ["Policy Holder", "Third Party"]),
-    ("police report filed", ["No", "Yes"]),
+FRAUD_FACTORS = [  # labels and value format as in app/fraud/features.py
+    ("days from policy start to accident", ["4", "11", "58", "210"]),
+    ("claim as a share of the insured value", ["2.1%", "8.4%", "19.7%", "41.0%"]),
     ("witness present", ["No", "Yes"]),
-    ("days from policy start to accident", ["1 to 7", "8 to 15", "15 to 30", "more than 30"]),
-    ("policyholder age", ["18 to 20", "21 to 25", "26 to 30", "31 to 35", "36 to 40", "41 to 50"]),
-    ("recent address change", ["under 6 months", "1 year", "no change"]),
-    ("number of past claims", ["none", "1", "2 to 4", "more than 4"]),
-    ("vehicle age", ["new", "2 years", "4 years", "6 years"]),
-    ("deductible", ["300", "400", "500"]),
+    ("accident at night (10 pm to 5 am)", ["No", "Yes"]),
+    ("claims in the last 12 months", ["0", "1", "2", "4"]),
+    ("earlier claims with duplicate or fraud findings", ["0", "1", "2"]),
+    ("invoice number already used in another claim", ["0", "1"]),
+    ("invoice total compared with the estimate", ["97% of the estimate", "104% of the estimate", "138% of the estimate"]),
+    ("invoice total differs from the claimed amount", ["0.0%", "6.5%", "22.4%"]),
+    ("vehicle, policy or customer differs between documents", ["0", "1"]),
 ]
 SPECIAL_DESCRIPTIONS = [
     ("water damage to the engine", "Car stalled while driving through a flooded underpass; water entered the engine."),
@@ -169,9 +171,8 @@ def make_facts(rng: random.Random, i: int, today: date) -> dict:
     # --- fraud ---
     fraud = None
     if rng.random() > 0.05:
-        score = round(rng.betavariate(1.2, 6) if rng.random() < 0.85 else rng.uniform(0.5, 0.97), 4)
-        threshold = 0.5276
-        level = "High" if score >= threshold else "Medium" if score >= threshold / 2 else "Low"
+        score = round(100 * (rng.betavariate(1.2, 6) if rng.random() < 0.8 else rng.uniform(0.3, 0.97)), 1)
+        level = risk_level(score)
         factors = rng.sample(FRAUD_FACTORS, 3)
         fraud = {"score": score, "risk_level": level,
                  "indicators": [{"label": label, "value": rng.choice(values)} for label, values in factors]}

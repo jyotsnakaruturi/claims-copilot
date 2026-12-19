@@ -82,7 +82,7 @@ def template_summary(facts: dict) -> dict:
     if pc and pc["verdict"] != "covered":
         notes += pc["reasons"]
     if fr and fr["risk_level"] != "Low":
-        notes.append(f"Fraud risk {fr['risk_level']} ({fr['score']:.2f}); main factors: {', '.join(fr['main_factors'])}")
+        notes.append(f"Fraud risk {fr['risk_level']} ({fr['score']:.0f} of 100); main factors: {', '.join(fr['main_factors'])}")
     if dup and dup["claims_last_12_months"]:
         notes.append(f"{dup['claims_last_12_months']} other claim(s) by this customer in the last 12 months")
     if fr is None:

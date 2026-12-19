@@ -1,7 +1,8 @@
 # Local development services.
 #
 #   docker compose up -d                          database, Redis, MinIO (run the API and React app yourself)
-#   docker compose --profile app up -d --build    + backend API, Celery worker, web (React + Caddy) at http://localhost:8088
+#   docker compose --profile app up -d --build    + backend API, Celery worker, the fraud and payments services,
+#                                                   and web (React + Caddy) at http://localhost:8088
 #   docker compose --profile app --profile llm up -d   + llama.cpp with the fine-tuned Qwen model (models/*.gguf)
 #
 # Ports are bound to 127.0.0.1 so only your own laptop can reach them.
@@ -23,6 +24,8 @@ x-backend: &backend
     TESSERACT_CMD: tesseract
     WORKFLOW_MODE: celery
     LLM_SERVER_URL: http://llm:8080/v1
+    FRAUD_SERVICE_URL: http://fraud:8001
+    PAYMENT_GATEWAY_URL: http://payments:8002
   volumes:
     - ./models:/srv/models:ro
   depends_on:
@@ -31,6 +34,17 @@ x-backend: &backend
     redis:
       condition: service_healthy
     minio:
+      condition: service_started
+
+# Microservices: the same image, another command. They get no database, MinIO or LLM settings, because they do not
+# need them. JWT_SECRET is only used to derive the key for calls between our services (or set SERVICE_KEY in .env).
+x-service: &service
+  image: claims-backend
+  pull_policy: never         # built by the backend service
+  profiles: ["app"]
+  restart: unless-stopped
+  depends_on:
+    backend:
       condition: service_started
 
 services:
@@ -59,7 +73,8 @@ services:
     image: redis:7-alpine
     container_name: claims-redis
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--save", "", "--maxmemory", "128mb",
+              "--maxmemory-policy", "volatile-lru"]   # only cached answers may be dropped, never a waiting job
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:
@@ -107,6 +122,47 @@ services:
     container_name: claims-worker
     command: ["celery", "-A", "app.worker", "worker", "--concurrency=1", "--loglevel=info"]
 
+  # XGBoost scoring: receives the claim's features (numbers only), returns score, risk level and reasons
+  fraud:
+    <<: *service
+    container_name: claims-fraud
+    command: ["uvicorn", "app.services.fraud:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      FRAUD_MODEL_PATH: /srv/models/fraud_model.joblib
+      FRAUD_REVIEW_SCORE: ${FRAUD_REVIEW_SCORE:-30}
+      FRAUD_HIGH_SCORE: ${FRAUD_HIGH_SCORE:-60}
+      SERVICE_KEY: ${SERVICE_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:-}
+    volumes:
+      - ./models:/srv/models:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=10)"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 40s
+
+  # Simulated payment provider with its own receipt ledger (GATEWAY_SIMULATE=timeout_after_payment shows the recovery)
+  payments:
+    <<: *service
+    container_name: claims-payments
+    command: ["uvicorn", "app.services.payment_gateway:app", "--host", "0.0.0.0", "--port", "8002"]
+    environment:
+      PAYMENT_LEDGER_PATH: /srv/ledger/receipts.sqlite
+      PAYMENT_TIMEOUT_SECONDS: ${PAYMENT_TIMEOUT_SECONDS:-8}
+      GATEWAY_SIMULATE: ${GATEWAY_SIMULATE:-}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Kolkata}
+      SERVICE_KEY: ${SERVICE_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:-}
+    volumes:
+      - ledger:/srv/ledger
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
   web:
     build: ./frontend
     image: claims-web
@@ -129,9 +185,12 @@ services:
     restart: unless-stopped
     command: ["-m", "/models/${LLM_GGUF_FILE:-qwen2.5-1.5b-claims-q4_k_m.gguf}", "--host", "0.0.0.0", "--port", "8080",
               "--ctx-size", "4096", "--threads", "2", "--alias", "qwen2.5-1.5b-claims"]
+    ports:
+      - "127.0.0.1:8080:8080"   # so the API run outside Docker (uvicorn on the laptop) can use it too
     volumes:
       - ./models:/models:ro
 
 volumes:
   pgdata:
   miniodata:
+  ledger:

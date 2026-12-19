@@ -1,0 +1,59 @@
+{
+  "measured_on": "2026-12-19",
+  "parallel_users": 10,
+  "pages": [
+    {
+      "name": "Customer: own claims",
+      "requests": 120,
+      "errors": 0,
+      "p50_ms": 155,
+      "p95_ms": 206,
+      "per_second": 65
+    },
+    {
+      "name": "Customer: one claim",
+      "requests": 120,
+      "errors": 0,
+      "p50_ms": 212,
+      "p95_ms": 269,
+      "per_second": 46
+    },
+    {
+      "name": "Manager: review queue",
+      "requests": 120,
+      "errors": 0,
+      "p50_ms": 163,
+      "p95_ms": 233,
+      "per_second": 59
+    },
+    {
+      "name": "Manager: one claim",
+      "requests": 120,
+      "errors": 0,
+      "p50_ms": 318,
+      "p95_ms": 416,
+      "per_second": 31
+    },
+    {
+      "name": "Manager: reports",
+      "requests": 120,
+      "errors": 0,
+      "p50_ms": 198,
+      "p95_ms": 247,
+      "per_second": 49
+    }
+  ],
+  "payment_replay": {
+    "claim": "CLM-2026-000025",
+    "repeated_requests": 100,
+    "answers_ok": 100,
+    "different_receipts": 1,
+    "payments_stored": 1
+  },
+  "automatic_checks_seconds": {
+    "claims": 11,
+    "median": 0.7,
+    "longest": 9.7
+  },
+  "note": "Development laptop (8 GB memory, shared with the other containers), API, fraud and payment services in separate containers. An earlier run, while the laptop was short of memory, was much slower: half of the reports requests took more than 2.3 s."
+}

@@ -1,4 +1,4 @@
-# One image for the API and the Celery worker (different commands in docker-compose.yml).
+# One image for the API, the Celery worker and the fraud and payments services (different commands in docker-compose.yml).
 # Build from the PROJECT ROOT (it needs scripts/, db/ and data/policies/ too):
 #   docker build -f backend/Dockerfile -t claims-backend .
 # Folders inside the image mirror the repository (/srv/backend, /srv/scripts, ...),
@@ -35,8 +35,8 @@ COPY db /srv/db
 COPY data/policies /srv/data/policies
 
 RUN useradd --create-home --uid 10001 app \
-    && mkdir -p /srv/data/generated /srv/models \
-    && chown app /srv/data/generated
+    && mkdir -p /srv/data/generated /srv/models /srv/ledger \
+    && chown app /srv/data/generated /srv/ledger
 USER app
 
 EXPOSE 8000

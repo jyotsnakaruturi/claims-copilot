@@ -64,12 +64,13 @@ def main():
         started = time.time()
         result = run_claim_workflow(row["id"])
         with connect() as conn:
-            final = conn.execute("SELECT c.status, u.full_name AS assigned, p.amount AS paid FROM claims c "
-                                 "LEFT JOIN users u ON u.id = c.assigned_to LEFT JOIN payments p ON p.claim_id = c.id "
-                                 "AND p.status = 'completed' WHERE c.id = %s", (row["id"],)).fetchone()
+            final = conn.execute("SELECT c.status, u.full_name AS assigned, (SELECT sum(amount) FROM payments WHERE claim_id = c.id "
+                                 "AND status = 'completed') AS paid, f.score, f.risk_level FROM claims c LEFT JOIN users u ON u.id = c.assigned_to "
+                                 "LEFT JOIN fraud_scores f ON f.claim_id = c.id WHERE c.id = %s", (row["id"],)).fetchone()
         decision = result.get("decision") or {}
         failed = decision.get("failed_rules") or []
         line = (f"{row['claim_number']}  {time.time() - started:5.1f}s  {final['status']:<18}"
+                + (f" fraud {final['score']:3.0f} {final['risk_level']:<6}" if final["score"] is not None else " fraud   - not scored")
                 + (f" paid Rs {final['paid']:,.2f}" if final["paid"] else "")
                 + (f" -> {final['assigned']}" if final["assigned"] else "")
                 + (f"  failed: {', '.join(failed)}" if failed else "")
@@ -89,6 +90,12 @@ def main():
     os.environ["FRAUD_SERVICE_ENABLED"] = fraud_default
     if checked:
         print(f"\n{matched}/{checked} scenarios as expected.")
+    if not args.claim:  # the past claims of the demo data were loaded as finished; the API would do this within minutes too
+        from app import missing_checks
+        reload_settings()
+        added = sum(missing_checks.complete(claim_id) for claim_id in missing_checks.find(1000))
+        if added:
+            print(f"Policy check, duplicate check and summary added to {added} earlier claim(s).")
 
 
 if __name__ == "__main__":

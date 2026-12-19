@@ -10,7 +10,7 @@ import shutil
 
 import pytest
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("processed")]
 
 
 def tesseract_available() -> bool:
@@ -40,7 +40,7 @@ def test_scenario(number, scenarios, processed):
     failed = sorted(result["decision"]["failed_rules"])
     want = sorted(expected["failing_rules"])
     if number == 2 and not tesseract_available():
-        want = sorted(want + ["evidence"])  # the scanned invoice cannot be read without Tesseract
+        want = sorted({*want, "evidence", "availability"})  # no Tesseract: the scanned invoice cannot be read or scored
     assert failed == want
     assert result["decision"]["outcome"] == expected["decision"]
 
@@ -114,7 +114,11 @@ def test_approver_cannot_decide_escalated_claim(client, login, scenarios):
 
 def test_scenario_8_approve_then_pay_twice(client, login, scenarios):
     s = scenarios[8]
-    approver, manager = login("approver@example.com"), login("manager@example.com")
+    manager = login("manager@example.com")
+    reviewer = client.get(f"/api/claims/{s['claim_id']}", headers=manager).json()["assigned_to"]
+    email = next(u["email"] for u in client.get("/api/admin/users", headers=login("admin@example.com")).json()
+                 if u["full_name"] == reviewer["full_name"])
+    approver = login(email)  # the approver with the fewest open claims got it
     too_much = client.post(f"/api/claims/{s['claim_id']}/review", headers=approver,
                            json={"action": "approve", "approved_loss": s["claimed_amount"] + 1})
     assert too_much.status_code == 422
@@ -177,7 +181,7 @@ def test_mcp_tools_take_customer_from_token(client, login, scenarios):
         async with ToolClient(token) as tools:
             names = await tools.list_tools()
             mine = await tools.call("claims_my_overview")
-            with pytest.raises(ToolError, match="own claims"):
+            with pytest.raises(ToolError, match="not found"):
                 await tools.call("claims_get", claim_id=scenarios[6]["claim_id"])
             with pytest.raises(ToolError):
                 await tools.call("payment_pay", claim_id=scenarios[2]["claim_id"])

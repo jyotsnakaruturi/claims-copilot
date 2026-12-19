@@ -1,26 +1,29 @@
-"""Unit tests: decision rules, payment amount, document reading and fraud feature bands. No services needed."""
+"""Unit tests: decision rules, payment amount, document reading. No services needed."""
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timezone
+from pathlib import Path
 
 import pytest
 
-from app import payments
+from app import payments, policies
 from app.agents import document
 from app.decision_engine import DecisionInput, decide
-from app.fraud import features
+
+POLICIES = Path(__file__).resolve().parents[2] / "data" / "policies"
 
 # --- decision engine ---------------------------------------------------------
 
 GOOD_POLICY = {"policy_active": True, "verdict": "covered"}
 GOOD_EVIDENCE = {"passed": True, "missing_documents": [], "unreadable": [], "problems": []}
 CLEAR = {"is_clear": True, "matches": [], "claims_last_12_months": 0}
-LOW_FRAUD = {"score": 0.1, "risk_level": "Low"}
+LOW_FRAUD = {"score": 10, "risk_level": "Low", "missing_inputs": []}
 
 
 def make_input(**overrides) -> DecisionInput:
-    values = dict(claimed_amount=15000, auto_approve_limit=20000, fraud_threshold=0.5, history_max_claims_per_year=3,
+    values = dict(claimed_amount=15000, auto_approve_limit=20000, fraud_threshold=30, history_max_claims_per_year=3,
                   policy_check=GOOD_POLICY, evidence=GOOD_EVIDENCE, duplicates=CLEAR, fraud=LOW_FRAUD)
     values.update(overrides)
     return DecisionInput(**values)
@@ -40,7 +43,11 @@ def test_all_rules_pass_auto_approves():
     ({"evidence": {**GOOD_EVIDENCE, "passed": False, "missing_documents": ["repair_invoice"]}}, ["evidence"]),
     ({"duplicates": {**CLEAR, "is_clear": False, "matches": [{"detail": "same invoice"}]}}, ["duplicates"]),
     ({"duplicates": {**CLEAR, "claims_last_12_months": 3}}, ["history"]),
-    ({"fraud": {"score": 0.5, "risk_level": "High"}}, ["fraud"]),
+    ({"fraud": {"score": 30, "risk_level": "Medium"}}, ["fraud"]),          # 30 or above goes to review
+    ({"fraud": {**LOW_FRAUD, "missing_inputs": ["repair invoice"]}}, ["availability"]),  # incomplete check: review
+    ({"duplicates": {**CLEAR, "flagged_claims": [{"claim_number": "CLM-1", "flags": ["confirmed duplicate"]}]}}, ["history"]),
+    ({"reopened": True}, ["reopened"]),
+    ({"policy_check": {**GOOD_POLICY, "entered_after_accident": "2026-12-19"}}, ["policy_timing"]),  # cover bought after a crash
 ])
 def test_any_failing_rule_sends_to_human_review(overrides, failed):
     d = decide(make_input(**overrides))
@@ -62,6 +69,32 @@ def test_unavailable_service_fails_only_availability():
 def test_engine_never_rejects():
     d = decide(make_input(claimed_amount=10**7, policy_check=None, evidence=None, duplicates=None, fraud=None))
     assert d.outcome == "human_review"
+
+
+# --- policy dates ------------------------------------------------------------
+
+@pytest.mark.parametrize("start, end", [("2026-12-19", "2027-12-18"), ("2026-01-01", "2026-12-31"), ("2027-03-01", "2028-02-29"),
+                                        ("2028-02-29", "2029-02-28")])
+def test_a_policy_runs_one_year(start, end):
+    assert policies.end_of_term(date.fromisoformat(start)) == date.fromisoformat(end)
+
+
+@pytest.mark.parametrize("day, status", [("2026-05-31", "upcoming"), ("2026-06-01", "active"), ("2027-05-31", "active"),
+                                         ("2027-06-01", "expired")])
+def test_policy_status_follows_from_the_dates(day, status):
+    for stored in ("active", "expired"):  # what the table says does not matter ...
+        policy = {"status": stored, "start_date": date(2026, 6, 1), "end_date": date(2027, 5, 31)}
+        assert policies.status_on(policy, date.fromisoformat(day)) == status
+    assert policies.status_on({**policy, "status": "cancelled"}, date.fromisoformat(day)) == "cancelled"  # ... except this
+
+
+def test_policy_entered_on_or_after_the_accident():
+    entered = datetime(2026, 12, 18, 20, 0, tzinfo=timezone.utc)  # already 19 December in India
+    policy = {"created_at": entered, "dates_changed_at": None}
+    assert policies.entered_after(policy, date(2026, 12, 20)) is None
+    assert policies.entered_after(policy, date(2026, 12, 19)) == date(2026, 12, 19)
+    policy = {"created_at": datetime(2026, 6, 1, tzinfo=timezone.utc), "dates_changed_at": entered}  # corrected later
+    assert policies.entered_after(policy, date(2026, 12, 10)) == date(2026, 12, 19)
 
 
 # --- payment amount ----------------------------------------------------------
@@ -122,6 +155,22 @@ def test_scanned_invoice_registration_with_ocr_confusion():
     assert document.parse_fields("repair_invoice", scanned)["vehicle_reg_no"] == "TS08FK7310"
 
 
+def test_scanned_invoice_number_split_by_ocr():
+    scanned = INVOICE_TEXT.replace("SLAW/2026-27/0245", "SLAW/2026- 27/0245")
+    assert scanned != INVOICE_TEXT
+    assert document.parse_fields("repair_invoice", scanned)["invoice_number"] == "SLAW/2026-27/0245"
+
+
+def test_many_pdfs_at_the_same_time():
+    """The PDF library is not thread-safe: without the shared lock, simultaneous uploads can crash the whole process."""
+    data = (POLICIES / "package_policy.pdf").read_bytes()
+    with ThreadPoolExecutor(8) as pool:
+        texts = list(pool.map(lambda _: document.read_text(data, "application/pdf")[0], range(40)))
+        images = list(pool.map(lambda _: document.render_page(data, "application/pdf", 1), range(8)))
+    assert len(set(texts)) == 1 and "Compulsory deductible" in texts[0]
+    assert len(set(images)) == 1
+
+
 @pytest.mark.parametrize("text, value", [("1,23,456.50", 123456.5), ("Rs. 9,850", 9850.0), ("₹ 500", 500.0)])
 def test_indian_amounts(text, value):
     assert document.to_amount(text) == value
@@ -172,13 +221,3 @@ def test_evidence_problems(documents, problem_word):
         assert result["missing_documents"] == ["accident_report"]
     else:
         assert any(problem_word in p.lower() for p in result["problems"]), result["problems"]
-
-
-# --- fraud feature bands -----------------------------------------------------
-
-def test_fraud_bands():
-    assert features.days_band(0) == "none"
-    assert features.days_band(400).startswith("more than")
-    assert features.address_change_band(None, date(2026, 12, 1)) == "no change"
-    assert features.address_change_band(date(2026, 12, 1) - timedelta(days=45), date(2026, 12, 1)) != "no change"
-    assert features.yes_no(True) == "Yes" and features.yes_no(False) == "No"

@@ -13,8 +13,8 @@ export function AuthProvider({ children }) {
     return data.user
   }
 
-  async function register(details) {
-    const data = await api('/auth/register', { method: 'POST', json: details })
+  async function changePassword(current, next) {
+    const data = await api('/auth/password', { method: 'POST', json: { current_password: current, new_password: next } })
     session.save(data.token, data.user)
     setUser(data.user)
     return data.user
@@ -25,7 +25,7 @@ export function AuthProvider({ children }) {
     setUser(null)
   }
 
-  return <AuthContext.Provider value={{ user, login, register, logout }}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{ user, login, changePassword, logout }}>{children}</AuthContext.Provider>
 }
 
 export const useAuth = () => useContext(AuthContext)

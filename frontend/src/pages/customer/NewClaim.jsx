@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api } from '../../api'
-import { Card, Empty, ErrorBox, Field, Loading, useApi } from '../../components'
-import { DOC_LABELS, today } from '../../format'
+import { upload } from '../../api'
+import { Card, Empty, ErrorBox, Field, Loading, UploadProgress, useApi } from '../../components'
+import { DOC_LABELS, date, today } from '../../format'
 
 const MAX_BYTES = 10 * 1024 * 1024
 const ACCEPT = '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png'
@@ -19,6 +19,9 @@ function checkFile(f) {
   return null
 }
 
+// One key per opened form: sending the same form twice (double click, lost connection) gives one claim
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+
 export default function NewClaim() {
   const navigate = useNavigate()
   const policies = useApi('/policies')
@@ -28,10 +31,16 @@ export default function NewClaim() {
   })
   const [files, setFiles] = useState({})
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [percent, setPercent] = useState(null) // null = not sending
+  const [submissionKey] = useState(newKey)
+  const busy = percent !== null
   const set = k => e => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
 
-  const active = (policies.data || []).filter(p => p.status === 'active')
+  // The policy that counts is the one valid on the accident day, so one that ended in the last year can be chosen too
+  const yearAgo = new Date(Date.now() - 365 * 86400000).toLocaleDateString('en-CA')
+  const usable = (policies.data || []).filter(p => p.status === 'active' || (p.status === 'expired' && p.end_date >= yearAgo))
+  const chosen = usable.find(p => String(p.id) === String(form.policy_id))
+  const outside = chosen && form.accident_date && (form.accident_date < chosen.start_date || form.accident_date > chosen.end_date)
 
   function pick(slot, list) {
     const chosen = Array.from(list)
@@ -43,22 +52,24 @@ export default function NewClaim() {
 
   async function submit(e) {
     e.preventDefault()
-    setBusy(true)
+    if (busy) return
+    setPercent(0)
     setError('')
     const body = new FormData()
+    body.append('submission_key', submissionKey)
     Object.entries(form).forEach(([k, v]) => body.append(k, typeof v === 'boolean' ? String(v) : v))
     Object.entries(files).forEach(([slot, list]) => list.forEach(f => { body.append('files', f); body.append('doc_types', slot) }))
     try {
-      const claim = await api('/claims', { method: 'POST', form: body })
-      navigate(`/claims/${claim.id}`, { replace: true })
+      const claim = await upload('/claims', body, setPercent)
+      navigate(`/claims/${claim.id}`, { replace: true, state: { alreadySubmitted: claim.already_submitted } })
     } catch (err) {
       setError(err.message)
-      setBusy(false)
+      setPercent(null)
     }
   }
 
   if (policies.loading) return <Loading />
-  if (!active.length) return <Empty>You have no active policy, so a claim cannot be started. <Link to="/claims">Back</Link></Empty>
+  if (!usable.length) return <Empty>You have no active policy, so a claim cannot be started. Please contact your insurer. <Link to="/claims">Back</Link></Empty>
 
   return (
     <div className="narrow">
@@ -70,7 +81,7 @@ export default function NewClaim() {
             <Field label="Vehicle and policy">
               <select required value={form.policy_id} onChange={set('policy_id')}>
                 <option value="">Choose a vehicle</option>
-                {active.map(p => <option key={p.id} value={p.id}>{p.vehicle_make} {p.vehicle_model} · {p.vehicle_reg_no} ({p.policy_number})</option>)}
+                {usable.map(p => <option key={p.id} value={p.id}>{p.vehicle_make} {p.vehicle_model} · {p.vehicle_reg_no} ({p.policy_number}{p.status === 'expired' && `, ended ${date(p.end_date)}`})</option>)}
               </select>
             </Field>
             <div className="grid-2">
@@ -79,6 +90,11 @@ export default function NewClaim() {
                 <select value={form.accident_area} onChange={set('accident_area')}><option>Urban</option><option>Rural</option></select>
               </Field>
             </div>
+            {outside && (
+              <div className="alert alert-warning" role="status">
+                This policy was valid from {date(chosen.start_date)} to {date(chosen.end_date)}, not on the day of the accident. Please check the date, or choose the policy that was valid on that day.
+              </div>
+            )}
             <Field label="Where did it happen?"><input required minLength={3} maxLength={200} value={form.accident_location} onChange={set('accident_location')} placeholder="Road, area, city" /></Field>
             <Field label="What happened?" hint="Describe the accident and the damage.">
               <textarea required minLength={10} maxLength={2000} rows={4} value={form.description} onChange={set('description')} />
@@ -111,6 +127,7 @@ export default function NewClaim() {
         </Card>
 
         <div className="alert alert-info">Payments go to the bank account registered with your policy. We never ask for bank, card or UPI details in this app.</div>
+        <UploadProgress percent={percent} />
         <ErrorBox error={error} />
         <div className="row-end">
           <Link to="/claims" className="btn btn-ghost">Cancel</Link>

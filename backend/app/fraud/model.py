@@ -1,15 +1,11 @@
 """
-Scores one claim with the trained fraud model and explains the score.
+Scores one claim with the trained XGBoost model and explains the score.
 
-Usage:
-    from app.fraud.features import claim_to_features
-    from app.fraud.model import score_claim
-    result = score_claim(claim_to_features(...))
-    # {'score': 0.71, 'risk_level': 'High', 'indicators': [...], 'model_version': 'xgb-2026-12-17'}
+    result = score_features(build_features(...))
+    # {'score': 71.4, 'risk_level': 'High', 'indicators': [...], 'model_version': 'motor-xgb-2026-12-19'}
 
-The score is a reason to investigate, never proof of fraud and never a rejection.
-The model file stores its own feature list, so models trained with or without
-the calendar columns both work here.
+The score is 100 x the model's fraud probability: below 30 passes, 30 or above goes to review, 60 or above is
+High risk. It is a reason to investigate, never proof of fraud and never a rejection.
 """
 
 from __future__ import annotations
@@ -20,86 +16,55 @@ from pathlib import Path
 
 import joblib
 import numpy as np
-import pandas as pd
 import xgboost as xgb
 
-from .features import APP_VALUES, ORDERED_FEATURES
+from ..config import PROJECT_ROOT, settings
+from .features import FEATURE_INFO, FEATURES, missing_inputs, readable_value
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "models" / "fraud_model.joblib"
+
+
+class ModelMismatch(RuntimeError):
+    """The model file was trained on other features than this code produces: refuse to score rather than guess."""
 
 
 @lru_cache(maxsize=1)
 def load_bundle() -> dict:
-    path = Path(os.getenv("FRAUD_MODEL_PATH", DEFAULT_MODEL_PATH))
+    path = Path(os.getenv("FRAUD_MODEL_PATH") or DEFAULT_MODEL_PATH)
     if not path.exists():
-        raise FileNotFoundError(
-            f"Fraud model not found at {path}. Run scripts/train_fraud_model.py first."
-        )
-    return joblib.load(path)
+        raise FileNotFoundError(f"Fraud model not found at {path}. Run scripts/train_fraud_model.py first.")
+    bundle = joblib.load(path)
+    if bundle.get("features") != FEATURES:
+        raise ModelMismatch(f"The fraud model at {path} was trained on different features. "
+                            "Run scripts/train_fraud_model.py again.")
+    return bundle
 
 
-def feature_slices(encoder, names: list[str]) -> list[tuple[str, int, int]]:
-    """Which one-hot columns belong to which original feature."""
-    slices, start = [], 0
-    for name, cats in zip(names, encoder.categories_):
-        slices.append((name, start, start + len(cats)))
-        start += len(cats)
-    return slices
+def to_matrix(rows: list[dict]) -> np.ndarray:
+    """Feature dicts -> the model's input, in the fixed feature order; unknown values become NaN."""
+    return np.array([[np.nan if r[name] is None else float(r[name]) for name in FEATURES] for r in rows], dtype=float)
 
 
-def snap_to_known(features: dict, encoder, names: list[str]) -> dict:
-    """If a band was never seen in training, use the nearest band the model knows.
-
-    Example: the data has no "1 to 7" for Days_Policy_Claim; we then use the
-    closest known band in order ("none" or "8 to 15") instead of silently ignoring it.
-    """
-    fixed = {}
-    for name, known in zip(names, encoder.categories_):
-        value = str(features[name])
-        known = [str(k) for k in known]
-        if value not in known and name in ORDERED_FEATURES:
-            order = [str(v) for v in APP_VALUES[name]]
-            if value in order:
-                pos = order.index(value)
-                candidates = [k for k in known if k in order]
-                if candidates:
-                    value = min(candidates, key=lambda k: abs(order.index(k) - pos))
-        fixed[name] = value
-    return fixed
-
-
-def risk_level(score: float, threshold: float) -> str:
-    if score >= threshold:
+def risk_level(score: float) -> str:
+    if score >= settings.fraud_high_score:
         return "High"
-    if score >= threshold / 2:
-        return "Medium"
-    return "Low"
+    return "Medium" if score >= settings.fraud_review_score else "Low"
 
 
-def score_claim(features: dict, top_n: int = 3) -> dict:
+def score_features(features: dict, top_n: int = 4) -> dict:
+    if set(features) != set(FEATURES):
+        raise ModelMismatch(f"Features do not match the model: {sorted(set(features) ^ set(FEATURES))}")
     bundle = load_bundle()
-    encoder, model, threshold = bundle["encoder"], bundle["model"], bundle["threshold"]
-    names = bundle["features"]
-
-    used = snap_to_known(features, encoder, names)
-    encoded = encoder.transform(pd.DataFrame([used])[names])
-    score = float(model.predict_proba(encoded)[0, 1])
-
-    # SHAP values from XGBoost itself (last column is the bias term)
-    contribs = model.get_booster().predict(xgb.DMatrix(encoded), pred_contribs=True)[0][:-1]
-    per_feature = [
-        (name, float(np.sum(contribs[a:b]))) for name, a, b in feature_slices(encoder, names)
-    ]
-    raising = sorted([p for p in per_feature if p[1] > 0], key=lambda p: -p[1])[:top_n]
-
+    X = to_matrix([features])
+    score = round(float(bundle["model"].predict_proba(X)[0, 1]) * 100, 1)
+    # SHAP values from XGBoost itself (the last column is the bias term)
+    impact = bundle["model"].get_booster().predict(xgb.DMatrix(X), pred_contribs=True)[0][:-1]
+    raising = sorted(((n, float(v)) for n, v in zip(FEATURES, impact) if v > 0.05), key=lambda p: -p[1])[:top_n]
     return {
-        "score": round(score, 4),
-        "risk_level": risk_level(score, threshold),
-        "indicators": [
-            {"feature": name, "value": used[name], "impact": round(impact, 3)}
-            for name, impact in raising
-        ],
+        "score": score,
+        "risk_level": risk_level(score),
+        "indicators": [{"feature": n, "label": FEATURE_INFO[n][0], "value": readable_value(n, features[n]),
+                        "impact": round(v, 3)} for n, v in raising],
+        "missing_inputs": missing_inputs(features),
         "model_version": bundle["version"],
-        "threshold": threshold,
     }
