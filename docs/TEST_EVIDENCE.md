@@ -1,6 +1,6 @@
 # Test evidence
 
-Made by `scripts/make_evidence.py` from recorded results. Last test run: 19 Dec 2026, 15:30; code version 8f17d31, with uncommitted changes.
+Made by `scripts/make_evidence.py` from recorded results. Last test run: 21 Dec 2026, 16:12; code version 670afb4, with uncommitted changes.
 
 **144 tests passed, 0 failed, 0 skipped.** All data is synthetic.
 
@@ -80,88 +80,88 @@ All automatic checks of one claim: 0.7 s typically, 9.7 s at most (11 claims, te
 
 | Suite | Test | Result | Seconds |
 |---|---|---|---|
-| casework | sending the same form twice gives one claim | passed | 45.0 |
-| casework | unsafe or fake files are refused | passed | 2.5 |
-| casework | new upload keeps the earlier version | passed | 4.5 |
-| casework | values show their source and corrections keep the original | passed | 4.1 |
-| casework | uncertain values are flagged and checked by a person | passed | 2.3 |
-| casework | assign transfer and bulk with reason and history | passed | 6.5 |
+| casework | sending the same form twice gives one claim | passed | 79.1 |
+| casework | unsafe or fake files are refused | passed | 0.8 |
+| casework | new upload keeps the earlier version | passed | 3.2 |
+| casework | values show their source and corrections keep the original | passed | 2.6 |
+| casework | uncertain values are flagged and checked by a person | passed | 1.0 |
+| casework | assign transfer and bulk with reason and history | passed | 4.7 |
 | casework | claim is not given to someone who may not decide it | passed | 0.2 |
-| casework | possible duplicate blocks payment until a manager clears it | passed | 1.4 |
-| casework | document request with due date reminder and restart | passed | 6.2 |
-| casework | rejection dispute reopen keep the earlier decision | passed | 2.4 |
-| casework | reopened paid claim keeps its receipt and only pays the difference | passed | 3.7 |
-| casework | dispute can be declined | passed | 0.6 |
-| casework | overdue claims and masked csv | passed | 5.3 |
-| casework | audit shows who what why and versions | passed | 3.5 |
-| e2e | customer submits a claim and is asked for the missing documents | passed | 30.6 |
-| e2e | approver approves a claim and the customer sees it paid | passed | 8.2 |
-| e2e | an unsafe file is refused, a good one is checked and versioned | passed | 8.4 |
-| e2e | manager checks the evidence and moves claims to another reviewer | passed | 7.4 |
-| e2e | a rejected claim ends at the decision, can be disputed and is answered | passed | 13.2 |
-| e2e | only an admin adds a customer with a policy; the customer chooses a password | passed | 18.6 |
-| e2e | a manager decides a correction of dates when the policy already has a claim | passed | 8.4 |
-| e2e | policy answers name the wording valid on the loss date; pages fit a phone | passed | 7.1 |
-| flow | scenario[1] | passed | 39.5 |
+| casework | possible duplicate blocks payment until a manager clears it | passed | 1.6 |
+| casework | document request with due date reminder and restart | passed | 3.2 |
+| casework | rejection dispute reopen keep the earlier decision | passed | 1.9 |
+| casework | reopened paid claim keeps its receipt and only pays the difference | passed | 2.0 |
+| casework | dispute can be declined | passed | 0.4 |
+| casework | overdue claims and masked csv | passed | 1.5 |
+| casework | audit shows who what why and versions | passed | 2.4 |
+| e2e | customer submits a claim and is asked for the missing documents | passed | 66.6 |
+| e2e | approver approves a claim and the customer sees it paid | passed | 12.2 |
+| e2e | an unsafe file is refused, a good one is checked and versioned | passed | 7.5 |
+| e2e | manager checks the evidence and moves claims to another reviewer | passed | 7.0 |
+| e2e | a rejected claim ends at the decision, can be disputed and is answered | passed | 11.4 |
+| e2e | only an admin adds a customer with a policy; the customer chooses a password | passed | 12.8 |
+| e2e | a manager decides a correction of dates when the policy already has a claim | passed | 6.8 |
+| e2e | policy answers name the wording valid on the loss date; pages fit a phone | passed | 9.3 |
+| flow | scenario[1] | passed | 66.6 |
 | flow | scenario[2] | passed | 0.2 |
-| flow | scenario[3] | passed | 0.3 |
-| flow | scenario[4] | passed | 0.4 |
-| flow | scenario[5] | passed | 0.2 |
+| flow | scenario[3] | passed | 0.2 |
+| flow | scenario[4] | passed | 0.1 |
+| flow | scenario[5] | passed | 0.1 |
 | flow | scenario[6] | passed | 0.1 |
 | flow | scenario[7] | passed | 0.1 |
 | flow | scenario[8] | passed | 0.1 |
 | flow | auto approved claim is paid once | passed | 0.1 |
-| flow | suspicious claim goes to a manager | passed | 0.1 |
-| flow | duplicate points to original | passed | 0.1 |
-| flow | login | passed | 1.3 |
-| flow | customer sees only own claims and no fraud | passed | 0.8 |
-| flow | role limits | passed | 0.6 |
-| flow | upload rules | passed | 0.6 |
-| flow | approver cannot decide escalated claim | passed | 0.7 |
-| flow | scenario 8 approve then pay twice | passed | 2.7 |
-| flow | scenario 3 late invoice gets paid | passed | 1.8 |
-| flow | manager rejects with reason | passed | 0.3 |
-| flow | reports | passed | 0.2 |
-| flow | chat is customer only | passed | 0.5 |
-| flow | mcp tools take customer from token | passed | 0.3 |
-| policies | admin adds a customer with a policy | passed | 18.7 |
-| policies | a customer is never saved without a policy | passed | 0.2 |
+| flow | suspicious claim goes to a manager | passed | 0.3 |
+| flow | duplicate points to original | passed | 0.2 |
+| flow | login | passed | 4.3 |
+| flow | customer sees only own claims and no fraud | passed | 0.7 |
+| flow | role limits | passed | 1.4 |
+| flow | upload rules | passed | 0.5 |
+| flow | approver cannot decide escalated claim | passed | 0.5 |
+| flow | scenario 8 approve then pay twice | passed | 1.9 |
+| flow | scenario 3 late invoice gets paid | passed | 1.9 |
+| flow | manager rejects with reason | passed | 0.6 |
+| flow | reports | passed | 0.4 |
+| flow | chat is customer only | passed | 1.1 |
+| flow | mcp tools take customer from token | passed | 0.7 |
+| policies | admin adds a customer with a policy | passed | 32.4 |
+| policies | a customer is never saved without a policy | passed | 0.3 |
 | policies | wrong details are refused[changes0-make] | passed | 0.1 |
-| policies | wrong details are refused[changes1-year] | passed | 0.1 |
-| policies | wrong details are refused[changes2-Year] | passed | 0.2 |
+| policies | wrong details are refused[changes1-year] | passed | 0.2 |
+| policies | wrong details are refused[changes2-Year] | passed | 0.1 |
 | policies | wrong details are refused[changes3-deductible] | passed | 0.1 |
 | policies | wrong details are refused[changes4-sum insured] | passed | 0.2 |
 | policies | wrong details are refused[changes5-policy type] | passed | 0.2 |
-| policies | wrong details are refused[changes6-start date] | passed | 0.2 |
-| policies | only an admin adds customers and policies | passed | 1.5 |
+| policies | wrong details are refused[changes6-start date] | passed | 0.6 |
+| policies | only an admin adds customers and policies | passed | 2.4 |
 | policies | the database refuses it too | passed | 0.1 |
-| policies | an admin cannot reach another insurers customers | passed | 0.4 |
-| policies | new users choose their own password | passed | 1.7 |
+| policies | an admin cannot reach another insurers customers | passed | 0.6 |
+| policies | new users choose their own password | passed | 1.1 |
 | policies | logins from before a password change end | passed | 0.2 |
-| policies | start date is checked | passed | 0.6 |
-| policies | one vehicle has one policy of a type at a time | passed | 0.4 |
-| policies | renewal starts when the old policy ends | passed | 0.4 |
-| policies | status changes by itself when the end date passes | passed | 9.9 |
-| policies | dates without a claim are corrected at once | passed | 0.6 |
-| policies | dates of a policy with a claim need a manager | passed | 2.5 |
-| policies | a manager can decline a correction | passed | 1.5 |
-| policies | cover bought after a crash is never approved automatically | passed | 2.4 |
-| resilience | timeout after the money was sent finds the receipt | passed | 34.8 |
-| resilience | timeout before anything was sent retries with the same key | passed | 3.9 |
-| resilience | gateway down then recovered by maintenance | passed | 5.6 |
-| resilience | replaying a payment never pays twice | passed | 2.0 |
-| resilience | real gateway service that answers too late | passed | 10.1 |
-| resilience | crashed job is retried and succeeds | passed | 2.2 |
-| resilience | job that keeps failing goes to a person and can be restarted | passed | 3.5 |
-| resilience | job lost by a killed worker is restarted | passed | 1.3 |
-| resilience | fraud service down means review and the score follows | passed | 9.3 |
+| policies | start date is checked | passed | 0.7 |
+| policies | one vehicle has one policy of a type at a time | passed | 0.5 |
+| policies | renewal starts when the old policy ends | passed | 0.7 |
+| policies | status changes by itself when the end date passes | passed | 19.7 |
+| policies | dates without a claim are corrected at once | passed | 0.8 |
+| policies | dates of a policy with a claim need a manager | passed | 6.6 |
+| policies | a manager can decline a correction | passed | 3.0 |
+| policies | cover bought after a crash is never approved automatically | passed | 3.9 |
+| resilience | timeout after the money was sent finds the receipt | passed | 68.1 |
+| resilience | timeout before anything was sent retries with the same key | passed | 3.2 |
+| resilience | gateway down then recovered by maintenance | passed | 5.8 |
+| resilience | replaying a payment never pays twice | passed | 3.9 |
+| resilience | real gateway service that answers too late | passed | 13.8 |
+| resilience | crashed job is retried and succeeds | passed | 3.0 |
+| resilience | job that keeps failing goes to a person and can be restarted | passed | 3.7 |
+| resilience | job lost by a killed worker is restarted | passed | 2.1 |
+| resilience | fraud service down means review and the score follows | passed | 12.9 |
 | resilience | every claim gets a score and a level that agree | passed | 0.2 |
-| resilience | missing checks are added without changing any decision | passed | 13.0 |
-| resilience | a claim waiting for documents shows its checks | passed | 2.7 |
-| resilience | documents change the score | passed | 2.6 |
-| resilience | wording valid on the loss date is used | passed | 2.6 |
-| resilience | policy question answers from the version of that day | passed | 0.5 |
-| resilience | endorsement counts only from its start date | passed | 3.6 |
+| resilience | missing checks are added without changing any decision | passed | 11.4 |
+| resilience | a claim waiting for documents shows its checks | passed | 2.6 |
+| resilience | documents change the score | passed | 2.7 |
+| resilience | wording valid on the loss date is used | passed | 2.2 |
+| resilience | policy question answers from the version of that day | passed | 0.3 |
+| resilience | endorsement counts only from its start date | passed | 2.0 |
 | resilience | blocked claims cannot be paid directly | passed | 0.1 |
 | rules | all rules pass auto approves | passed | 0.0 |
 | rules | any failing rule sends to human review[overrides0-failed0] | passed | 0.0 |
@@ -200,27 +200,27 @@ All automatic checks of one claim: 0.7 s typically, 9.7 s at most (11 claims, te
 | rules | registration numbers[MH12OL4567-MH12OL4567] | passed | 0.0 |
 | rules | scanned invoice registration with ocr confusion | passed | 0.0 |
 | rules | scanned invoice number split by ocr | passed | 0.0 |
-| rules | many pdfs at the same time | passed | 5.8 |
+| rules | many pdfs at the same time | passed | 4.3 |
 | rules | indian amounts[1,23,456.50-123456.5] | passed | 0.0 |
 | rules | indian amounts[Rs. 9,850-9850.0] | passed | 0.0 |
 | rules | indian amounts[\u20b9 500-500.0] | passed | 0.0 |
-| rules | seed pdf round trip | passed | 5.0 |
+| rules | seed pdf round trip | passed | 2.5 |
 | rules | evidence passes when consistent | passed | 0.0 |
 | rules | evidence problems[documents0-None] | passed | 0.0 |
 | rules | evidence problems[documents1-total] | passed | 0.0 |
 | rules | evidence problems[documents2-vehicle] | passed | 0.0 |
 | rules | evidence problems[documents3-before] | passed | 0.0 |
-| separation | someone elses claim looks like it does not exist[customer@example.com] | passed | 22.4 |
+| separation | someone elses claim looks like it does not exist[customer@example.com] | passed | 27.2 |
 | separation | someone elses claim looks like it does not exist[customer@northstar.example.com] | passed | 0.4 |
-| separation | someone elses claim looks like it does not exist[manager@northstar.example.com] | passed | 0.4 |
+| separation | someone elses claim looks like it does not exist[manager@northstar.example.com] | passed | 0.6 |
 | separation | other insurers manager cannot act on our claim | passed | 0.7 |
-| separation | reports export audit and staff lists are per insurer | passed | 1.3 |
-| separation | assistant tools only return the callers claims | passed | 0.4 |
+| separation | reports export audit and staff lists are per insurer | passed | 1.0 |
+| separation | assistant tools only return the callers claims | passed | 0.7 |
 | separation | database hides rows even without a where clause | passed | 0.2 |
 | separation | database refuses writes across insurers | passed | 0.1 |
 | separation | audit trail cannot be changed | passed | 0.0 |
 | separation | files are stored per insurer | passed | 0.0 |
 | separation | nobody can create their own account | passed | 0.1 |
 | separation | add another insurer | passed | 0.1 |
-| separation | tokens cannot be forged or reused after deactivation | passed | 0.2 |
-| separation | failed logins are recorded | passed | 0.1 |
+| separation | tokens cannot be forged or reused after deactivation | passed | 0.3 |
+| separation | failed logins are recorded | passed | 0.2 |

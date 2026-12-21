@@ -67,7 +67,7 @@ def add_policy(conn: psycopg.Connection, customer_id: int, body: PolicyIn, user:
 @router.get("/policies")
 def my_policies(user: User = Depends(require_roles("customer")), conn: psycopg.Connection = Depends(get_db)):
     rows = conn.execute("SELECT id, policy_number, policy_type, vehicle_reg_no, vehicle_make, vehicle_model, "
-                        "vehicle_year, start_date, end_date, status, sum_insured, deductible, remaining_limit "
+                        "vehicle_year, vehicle_category, start_date, end_date, status, sum_insured, deductible, remaining_limit "
                         "FROM policies WHERE customer_id = %s", (user.id,)).fetchall()
     return clean(policies.with_status(rows))
 

@@ -16,13 +16,12 @@ import Reports from './pages/manager/Reports'
 import Users from './pages/admin/Users'
 import AuditLog from './pages/admin/AuditLog'
 import Settings from './pages/admin/Settings'
-import Jobs from './pages/admin/Jobs'
 
 const NAV = {
   customer: [['/claims', 'My claims'], ['/claims/new', 'New claim'], ['/assistant', 'Ask the assistant']],
   approver: [['/review', 'Review queue'], ['/policy', 'Policy wording']],
-  manager: [['/review', 'Review queue'], ['/reports', 'Reports'], ['/policy', 'Policy wording'], ['/admin/audit', 'Activity'], ['/admin/jobs', 'Jobs']],
-  admin: [['/admin/users', 'Users'], ['/admin/settings', 'Rules'], ['/admin/audit', 'Activity'], ['/admin/jobs', 'Jobs'], ['/reports', 'Reports']],
+  manager: [['/review', 'Review queue'], ['/reports', 'Reports'], ['/policy', 'Policy wording'], ['/admin/audit', 'Activity']],
+  admin: [['/admin/users', 'Users'], ['/admin/settings', 'Rules'], ['/admin/audit', 'Activity'], ['/reports', 'Reports']],
 }
 
 function Layout() {
@@ -87,7 +86,6 @@ export default function App() {
         <Route path="/admin/users" element={only(['admin'], <Users />)} />
         <Route path="/admin/settings" element={only(['admin'], <Settings />)} />
         <Route path="/admin/audit" element={only(['admin', 'manager'], <AuditLog />)} />
-        <Route path="/admin/jobs" element={only(['admin', 'manager'], <Jobs />)} />
         <Route path="/notifications" element={<Notifications />} />
       </Route>
       <Route path="*" element={<Navigate to={user ? ROLE_HOME[user.role] : '/login'} replace />} />

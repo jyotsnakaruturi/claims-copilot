@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080" font-family="'Segoe UI', Arial, sans-serif" role="img" aria-label="Architecture: users, web app, backend API, job queue and worker, LangGraph workflow, MCP tools, data stores and services">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#5b6777"/></marker></defs>
+<rect width="1920" height="1080" fill="#ffffff"/>
+<text x="40" y="52" font-size="34" font-weight="700" fill="#1b2430" text-anchor="start">Motor Insurance Claims Copilot: system architecture</text>
+<rect x="1016" y="32" width="22" height="22" rx="5" fill="#fdf0d8" stroke="#b87914" stroke-width="2" />
+<text x="1047" y="50" font-size="19" font-weight="500" fill="#4a5666" text-anchor="start">People</text>
+<rect x="1148" y="32" width="22" height="22" rx="5" fill="#e6effb" stroke="#2f6db5" stroke-width="2" />
+<text x="1179" y="50" font-size="19" font-weight="500" fill="#4a5666" text-anchor="start">Application</text>
+<rect x="1320" y="32" width="22" height="22" rx="5" fill="#eee8fa" stroke="#7048b8" stroke-width="2" />
+<text x="1351" y="50" font-size="19" font-weight="500" fill="#4a5666" text-anchor="start">AI or ML model</text>
+<rect x="1524" y="32" width="22" height="22" rx="5" fill="#e2f3e8" stroke="#2c8050" stroke-width="2" />
+<text x="1555" y="50" font-size="19" font-weight="500" fill="#4a5666" text-anchor="start">Fixed rules</text>
+<rect x="1688" y="32" width="22" height="22" rx="5" fill="#eceff3" stroke="#64748b" stroke-width="2" />
+<text x="1719" y="50" font-size="19" font-weight="500" fill="#4a5666" text-anchor="start">Data and services</text>
+<rect x="40" y="80" width="445" height="80" rx="10" fill="#fdf0d8" stroke="#b87914" stroke-width="2" />
+<text x="262.5" y="114.9" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Customer</text>
+<text x="262.5" y="140.9" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">submits and tracks claims, uploads documents</text>
+<path d="M262 160 L262 193" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<rect x="505" y="80" width="445" height="80" rx="10" fill="#fdf0d8" stroke="#b87914" stroke-width="2" />
+<text x="727.5" y="114.9" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Approver</text>
+<text x="727.5" y="140.9" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">reviews claims, approves up to a limit</text>
+<path d="M727 160 L727 193" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<rect x="970" y="80" width="445" height="80" rx="10" fill="#fdf0d8" stroke="#b87914" stroke-width="2" />
+<text x="1192.5" y="114.9" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Manager</text>
+<text x="1192.5" y="140.9" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">high-value and high-risk claims, reports</text>
+<path d="M1192 160 L1192 193" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<rect x="1435" y="80" width="445" height="80" rx="10" fill="#fdf0d8" stroke="#b87914" stroke-width="2" />
+<text x="1657.5" y="114.9" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Admin</text>
+<text x="1657.5" y="140.9" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">adds customers, policies and staff</text>
+<path d="M1657 160 L1657 193" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<rect x="40" y="196" width="1840" height="52" rx="10" fill="#e6effb" stroke="#2f6db5" stroke-width="2" />
+<text x="960" y="229" font-size="19" fill="#4a5666" text-anchor="middle"><tspan font-size="23" font-weight="650" fill="#1b2430">Web app</tspan><tspan dx="16">React pages for each role, served by Caddy, which forwards API requests to the backend</tspan></text>
+<path d="M180 248 L180 297" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="194" y="280" font-size="18" font-weight="500" fill="#4a5666" text-anchor="start">requests with login token</text>
+<rect x="40" y="300" width="460" height="112" rx="10" fill="#e6effb" stroke="#2f6db5" stroke-width="2" />
+<text x="270.0" y="338.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Backend API (FastAPI)</text>
+<text x="270.0" y="364.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">login and roles, claims, reviews, reports</text>
+<text x="270.0" y="389.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">repairs lost jobs and payments every 5 minutes</text>
+<rect x="640" y="300" width="230" height="112" rx="10" fill="#eceff3" stroke="#64748b" stroke-width="2" />
+<text x="755.0" y="338.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Redis</text>
+<text x="755.0" y="364.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">job queue</text>
+<text x="755.0" y="389.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">saved AI answers</text>
+<rect x="960" y="300" width="330" height="112" rx="10" fill="#e6effb" stroke="#2f6db5" stroke-width="2" />
+<text x="1125.0" y="338.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Worker (Celery)</text>
+<text x="1125.0" y="364.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">runs claims in the background</text>
+<text x="1125.0" y="389.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">tries again after an error</text>
+<rect x="1440" y="300" width="440" height="112" rx="10" fill="#eee8fa" stroke="#7048b8" stroke-width="2" />
+<text x="1660.0" y="338.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Language models</text>
+<text x="1660.0" y="364.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">Gemini, Groq, fine-tuned Qwen 2.5 (optional)</text>
+<text x="1660.0" y="389.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">write text only, never decide</text>
+<path d="M500 356 L637 356" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="569" y="346" font-size="18" font-weight="500" fill="#4a5666" text-anchor="middle">adds job</text>
+<path d="M870 356 L957 356" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="913" y="346" font-size="18" font-weight="500" fill="#4a5666" text-anchor="middle">job</text>
+<path d="M450 300 L450 274 L1660 274 L1660 297" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<rect x="884" y="262" width="352" height="24" fill="#ffffff"/>
+<text x="1060" y="280" font-size="18" font-weight="500" fill="#4a5666" text-anchor="middle">customer assistant and policy questions</text>
+<rect x="100" y="462" width="1780" height="262" rx="14" fill="#f8fafc" stroke="#2f6db5" stroke-width="2" />
+<text x="124" y="495" font-size="22" font-weight="650" fill="#1b2430" text-anchor="start">LangGraph workflow: the steps for one claim</text>
+<path d="M1000 412 L1000 459" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="986" y="442" font-size="18" font-weight="500" fill="#4a5666" text-anchor="end">runs</text>
+<rect x="124" y="556" width="224" height="100" rx="10" fill="#eee8fa" stroke="#7048b8" stroke-width="2" />
+<text x="236.0" y="588.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Document agent</text>
+<text x="236.0" y="614.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">reads PDFs and scans,</text>
+<text x="236.0" y="639.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">checks the evidence</text>
+<rect x="414" y="514" width="254" height="88" rx="10" fill="#eee8fa" stroke="#7048b8" stroke-width="2" />
+<text x="541.0" y="540.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Policy agent</text>
+<text x="541.0" y="566.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">cover and exclusions,</text>
+<text x="541.0" y="591.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">searches policy clauses</text>
+<rect x="414" y="618" width="254" height="88" rx="10" fill="#e2f3e8" stroke="#2c8050" stroke-width="2" />
+<text x="541.0" y="644.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Duplicate check</text>
+<text x="541.0" y="670.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">same invoice, file or</text>
+<text x="541.0" y="695.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">accident, claim history</text>
+<rect x="734" y="556" width="200" height="100" rx="10" fill="#eee8fa" stroke="#7048b8" stroke-width="2" />
+<text x="834.0" y="588.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Fraud agent</text>
+<text x="834.0" y="614.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">risk score 0 to 100</text>
+<text x="834.0" y="639.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">with reasons</text>
+<rect x="1000" y="556" width="218" height="100" rx="10" fill="#eee8fa" stroke="#7048b8" stroke-width="2" />
+<text x="1109.0" y="588.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Summary agent</text>
+<text x="1109.0" y="614.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">short summary for</text>
+<text x="1109.0" y="639.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">the reviewer</text>
+<rect x="1288" y="556" width="212" height="100" rx="10" fill="#e2f3e8" stroke="#2c8050" stroke-width="2" />
+<text x="1394.0" y="588.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Decision engine</text>
+<text x="1394.0" y="614.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">9 fixed rules,</text>
+<text x="1394.0" y="639.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">no AI</text>
+<rect x="1600" y="478" width="260" height="62" rx="10" fill="#e2f3e8" stroke="#2c8050" stroke-width="2" />
+<text x="1730.0" y="503.7" font-size="21" font-weight="650" fill="#1b2430" text-anchor="middle">Auto-approved</text>
+<text x="1730.0" y="528.7" font-size="18" font-weight="400" fill="#4a5666" text-anchor="middle">paid automatically</text>
+<rect x="1600" y="564" width="260" height="62" rx="10" fill="#fdf0d8" stroke="#b87914" stroke-width="2" />
+<text x="1730.0" y="589.7" font-size="21" font-weight="650" fill="#1b2430" text-anchor="middle">Human review</text>
+<text x="1730.0" y="614.7" font-size="18" font-weight="400" fill="#4a5666" text-anchor="middle">approver or manager</text>
+<rect x="1600" y="650" width="260" height="62" rx="10" fill="#fdf0d8" stroke="#b87914" stroke-width="2" />
+<text x="1730.0" y="675.7" font-size="21" font-weight="650" fill="#1b2430" text-anchor="middle">Ask the customer</text>
+<text x="1730.0" y="700.7" font-size="18" font-weight="400" fill="#4a5666" text-anchor="middle">checked again on upload</text>
+<path d="M348 606 L381 606 L381 558 L411 558" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M348 606 L381 606 L381 662 L411 662" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M668 558 L701 558 L701 662 L668 662" fill="none" stroke="#5b6777" stroke-width="2.5"/>
+<path d="M701 606 L731 606" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M934 606 L997 606" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1218 606 L1285 606" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1500 595 L1597 595" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1500 595 L1550 595 L1550 509 L1597 509" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<path d="M1109 656 L1109 681 L1597 681" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="1353" y="703" font-size="18" font-weight="500" fill="#4a5666" text-anchor="middle">documents missing</text>
+<path d="M1109 556 L1109 438 L1660 438 L1660 415" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="1385" y="428" font-size="18" font-weight="500" fill="#4a5666" text-anchor="middle">facts in, text out</text>
+<path d="M960 724 L960 761" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="976" y="749" font-size="18" font-weight="500" fill="#4a5666" text-anchor="start">every step uses MCP tools</text>
+<rect x="100" y="764" width="1780" height="52" rx="10" fill="#e6effb" stroke="#2f6db5" stroke-width="2" />
+<text x="990" y="797" font-size="19" fill="#4a5666" text-anchor="middle"><tspan font-size="23" font-weight="650" fill="#1b2430">MCP server</tspan><tspan dx="16">document, policy, claims, fraud and payment tools; every call needs a valid login token</tspan></text>
+<rect x="40" y="862" width="1840" height="196" rx="14" fill="#fbfcfd" stroke="#b6c0cc" stroke-width="1.5" />
+<rect x="60" y="898" width="432" height="144" rx="10" fill="#eceff3" stroke="#64748b" stroke-width="2" />
+<text x="276.0" y="939.9" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">PostgreSQL + pgvector</text>
+<text x="276.0" y="965.9" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">claims, policies, users, activity log</text>
+<text x="276.0" y="990.9" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">policy clauses for the search</text>
+<text x="276.0" y="1015.9" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">each insurer sees only its own rows</text>
+<path d="M276 816 L276 895" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="290" y="846" font-size="18" font-weight="500" fill="#4a5666" text-anchor="start">records and clauses</text>
+<rect x="516" y="898" width="432" height="144" rx="10" fill="#eceff3" stroke="#64748b" stroke-width="2" />
+<text x="732.0" y="952.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">MinIO</text>
+<text x="732.0" y="978.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">uploaded documents</text>
+<text x="732.0" y="1003.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">a separate folder for each insurer</text>
+<path d="M732 816 L732 895" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="746" y="846" font-size="18" font-weight="500" fill="#4a5666" text-anchor="start">files</text>
+<rect x="972" y="898" width="432" height="144" rx="10" fill="#eee8fa" stroke="#7048b8" stroke-width="2" />
+<text x="1188.0" y="952.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Fraud service</text>
+<text x="1188.0" y="978.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">XGBoost model: score and reasons</text>
+<text x="1188.0" y="1003.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">gets numbers only, no personal data</text>
+<path d="M1188 816 L1188 895" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="1202" y="846" font-size="18" font-weight="500" fill="#4a5666" text-anchor="start">claim features</text>
+<rect x="1428" y="898" width="432" height="144" rx="10" fill="#eceff3" stroke="#64748b" stroke-width="2" />
+<text x="1644.0" y="952.4" font-size="23" font-weight="650" fill="#1b2430" text-anchor="middle">Payment service</text>
+<text x="1644.0" y="978.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">simulated, never pays a claim twice</text>
+<text x="1644.0" y="1003.4" font-size="19" font-weight="400" fill="#4a5666" text-anchor="middle">keeps its own receipts</text>
+<path d="M1644 816 L1644 895" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="1658" y="846" font-size="18" font-weight="500" fill="#4a5666" text-anchor="start">payments</text>
+<path d="M68 412 L68 859" fill="none" stroke="#5b6777" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#a)"/>
+<text x="84" y="442" font-size="18" font-weight="500" fill="#4a5666" text-anchor="start">reads and saves claims and files, pays approved claims</text>
+</svg>

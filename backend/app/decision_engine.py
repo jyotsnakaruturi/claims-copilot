@@ -50,8 +50,8 @@ def decide(d: DecisionInput) -> Decision:
     rules["coverage"] = (_rule(pc["verdict"] == "covered", f"Policy check verdict: {pc['verdict']}")
                          if pc else _rule(None, "Not checked: policy check unavailable"))
     late = (pc or {}).get("entered_after_accident")
-    rules["policy_timing"] = (_rule(not late, f"Policy or its dates entered on {late}, not before the accident" if late
-                                    else "Policy entered before the accident")
+    rules["policy_timing"] = (_rule(not late, f"The policy was issued or its dates were changed on {late}, on or after the accident date" if late
+                                    else "Policy issued before the accident")
                               if pc else _rule(None, "Not checked: policy check unavailable"))
     if ev is None:
         rules["evidence"] = _rule(None, "Not checked: documents could not be checked")

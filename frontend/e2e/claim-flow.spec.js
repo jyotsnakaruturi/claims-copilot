@@ -271,7 +271,7 @@ test('policy answers name the wording valid on the loss date; pages fit a phone'
     await expect(page.getByText(new RegExp(`^Wording valid on .* Package Policy, version ${version}`))).toBeVisible()
   }
   await page.setViewportSize({ width: 390, height: 840 })
-  for (const [path, text] of [['/review', 'Review queue'], ['/reports', 'Reviewer workload'], ['/admin/jobs', 'Last error'], ['/admin/audit', 'Change']]) {
+  for (const [path, text] of [['/review', 'Review queue'], ['/reports', 'Reviewer workload'], ['/admin/audit', 'Change']]) {
     await page.goto(path)
     await expect(page.getByText(text).first()).toBeVisible()
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)

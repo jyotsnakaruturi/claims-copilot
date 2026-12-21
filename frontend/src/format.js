@@ -27,10 +27,18 @@ export const DOC_LABELS = {
   other: 'Other document',
 }
 
+// Decisions saved before 21 Dec 2026 keep their old wording; show it the new way
+export const ruleDetail = text => (text || '')
+  .replace(/^Policy entered before the accident$/, 'Policy issued before the accident')
+  .replace(/^Policy or its dates entered on (.+), not before the accident$/, 'The policy was issued or its dates were changed on $1, on or after the accident date')
+
+// Title of a policy on the customer's page: the kind of vehicle it covers (all three categories are cars)
+export const policyTitle = p => (['Sedan', 'Sport', 'Utility'].includes(p.vehicle_category) ? 'Four Wheeler Insurance' : 'Motor Insurance')
+
 export const RULE_LABELS = {
   amount: 'Amount within auto-approve limit',
   policy_valid: 'Policy in force on accident date',
-  policy_timing: 'Policy entered before the accident',
+  policy_timing: 'Policy issued before the accident',
   coverage: 'Damage covered by the policy',
   evidence: 'Documents complete and consistent',
   duplicates: 'No duplicate invoice or claim',

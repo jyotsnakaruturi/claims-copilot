@@ -106,7 +106,7 @@ def test_values_show_their_source_and_corrections_keep_the_original(client, logi
     invoice = next(d for d in claim["documents"] if d["doc_type"] == "repair_invoice")
     for field in ("invoice_number", "invoice_date", "total", "vehicle_reg_no"):
         meta = invoice["field_meta"][field]
-        assert meta["page"] == 1 and meta["confidence"] == 1.0 and meta["source_text"]
+        assert meta["page"] == 1 and 0.95 <= meta["confidence"] <= 0.995 and meta["source_text"]
         assert len(meta["box"]) == 4 and all(0 <= v <= 1 for v in meta["box"])
     page = client.get(f"/api/documents/{invoice['id']}/pages/1", headers=manager)
     assert page.status_code == 200 and page.content.startswith(b"\x89PNG")

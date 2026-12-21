@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { Badge, Card, Empty, ErrorBox, Loading, StatusBadge, useApi } from '../../components'
-import { POLICY_STATUS_TONE, date, dueText, inr, nice } from '../../format'
+import { POLICY_STATUS_TONE, date, dueText, inr, nice, policyTitle } from '../../format'
 
 export default function MyClaims() {
   const claims = useApi('/claims', { poll: 10000 })
@@ -50,10 +50,10 @@ export default function MyClaims() {
           {(policies.data || []).map(p => (
             <div key={p.id} className={`policy-tile ${p.status !== 'active' ? 'inactive' : ''}`}>
               <div className="policy-top">
-                <strong>{p.vehicle_make} {p.vehicle_model}</strong>
+                <strong>{policyTitle(p)}</strong>
                 <Badge tone={POLICY_STATUS_TONE[p.status]}>{nice(p.status)}</Badge>
               </div>
-              <div className="muted small">{p.vehicle_reg_no} · {p.policy_number}</div>
+              <div className="muted small">{p.policy_number} · {p.vehicle_make} {p.vehicle_model} · {p.vehicle_reg_no}</div>
               <div className="small">{nice(p.policy_type)} · {date(p.start_date)} – {date(p.end_date)}</div>
               <div className="small">Deductible {inr(p.deductible)} · Remaining cover {inr(p.remaining_limit)}</div>
             </div>

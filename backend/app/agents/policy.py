@@ -105,7 +105,7 @@ def check_policy(conn: psycopg.Connection, claim: dict, policy: dict, invoice_li
     entered = policies.entered_after(policy, accident)
     if entered:  # cover bought or changed after a crash: never approved automatically (decision rule policy_timing)
         result["entered_after_accident"] = entered
-        result["reasons"].append(f"The policy or its dates were entered on {entered:%d/%m/%Y}, not before the accident on "
+        result["reasons"].append(f"The policy was issued or its dates were changed on {entered:%d/%m/%Y}, on or after the accident on "
                                  f"{accident:%d/%m/%Y}. A person must check it.")
     codes = [e["code"] for e in result["endorsements"]]
     documents = documents_on(conn, policy["policy_type"], accident, policy["tenant_id"], codes)

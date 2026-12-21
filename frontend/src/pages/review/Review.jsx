@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { api } from '../../api'
 import { useAuth } from '../../auth'
 import { Badge, Card, DefinitionList, Due, ErrorBox, Field, Loading, NotYet, PassFail, RiskBadge, StatusBadge, useApi } from '../../components'
-import { DOC_LABELS, RULE_LABELS, date, dateTime, inr, nice, today, versionTexts } from '../../format'
+import { DOC_LABELS, RULE_LABELS, date, dateTime, inr, nice, ruleDetail, today, versionTexts } from '../../format'
 import { Assignment, Disputes, Duplicates } from './CaseWork'
 import { Clause } from './Clause'
 import { DocumentFields, EarlierVersions } from './Evidence'
@@ -46,7 +46,7 @@ function Rules({ decisions }) {
             <tr key={rule}>
               <td className="strong">{RULE_LABELS[rule] || rule}</td>
               <td><PassFail passed={typeof r === 'object' ? r.passed : r} /></td>
-              <td className="muted small">{typeof r === 'object' ? r.detail : ''}</td>
+              <td className="muted small">{typeof r === 'object' ? ruleDetail(r.detail) : ''}</td>
             </tr>
           ))}
         </tbody>

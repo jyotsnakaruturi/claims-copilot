@@ -146,7 +146,7 @@ Short alias: `alias dc='docker compose -f docker-compose.yml -f docker-compose.p
 |---|---|
 | Deploy a new version | `git pull && dc up -d --build` |
 | Logs | `dc logs -f --tail 100 backend worker fraud payments` |
-| Failed jobs | the Jobs page (manager or admin); failed jobs can be started again there |
+| Failed jobs | the claim goes to the review queue after the last attempt; `GET /api/admin/jobs?status=failed` lists them |
 | Restart after changing `.env` | `dc up -d` |
 | Database shell | `dc exec db psql -U claims claims` |
 | Stop everything (keeps data) | `dc down` |
